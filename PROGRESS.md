@@ -95,5 +95,31 @@ mock-AI mode; typecheck and lint clean.
 - Rules are applied through the prompt (as specified), not by the validator, so a real model may still need the
   TA to apply a group change now and then.
 
-## Phase 3 — Canvas integration
-Not started.
+## Phase 3 — Canvas integration ✅
+
+**Acceptance:** 67 unit tests pass; Playwright (4 tests, including a Phase 3 path against a fake Canvas API)
+passes in mock-AI mode; typecheck and lint clean.
+
+### What works
+- **Canvas personal access token per TA, stored encrypted**: Settings → Canvas. The token is checked against
+  `/api/v1/users/self`, then stored AES-256-GCM encrypted (`canvas_credentials`, no RLS access for users at all;
+  only the server reads it). Only the last 4 characters are ever shown. Disconnect removes it.
+- **Pull submissions directly from Canvas**: on the upload screen, “Pull from Canvas” → course → assignment →
+  submissions are fetched page by page (each request short), `.py` attachments downloaded on the server, real
+  student names, Canvas user/submission IDs and late flags filled in, then the same grouping preview as the zip.
+  Non-`.py` attachments and students with no Python files are listed.
+- **Push approved grades and comments to SpeedGrader**: export page → “Post to Canvas…” shows every student, score
+  and comment that will be sent, lists who won't be (unapproved / no Canvas ID), and requires ticking
+  “I've checked every student and score above” before anything is posted. One request per student; per-student
+  results; already-posted grades are skipped unless the TA chooses to re-post. The server refuses unapproved grades
+  and requests without the confirmation flag. The similarity note is never sent.
+- **Safety**: Canvas base URL must be https (http://localhost only with `CANVAS_ALLOW_HTTP=1` for tests), no IPs;
+  the token is only sent to that origin (file downloads on other hosts rely on Canvas's verifier URL).
+
+### Decision to confirm
+- Token encryption uses a new server-only env var, **`CANVAS_TOKEN_ENCRYPTION_KEY`** (in `.env.example`). Without
+  it, Canvas features are off and the app works exactly as in Phases 1–2. Tell me if you'd prefer Supabase Vault.
+
+### Not verified
+- Tested against a fake Canvas API (`tests/e2e/fake-canvas.ts`) that mirrors the real endpoints; not yet run
+  against a real Canvas instance.

@@ -23,6 +23,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <nav className="flex items-center gap-4 text-sm text-slate-600">
                 <Link href="/" className="hover:text-slate-900">Library</Link>
                 <Link href="/sessions" className="hover:text-slate-900">My grading</Link>
+                <Link href="/settings" className="hover:text-slate-900">Settings</Link>
                 {session.profile.role === "admin" && (
                   <Link href="/admin" className="hover:text-slate-900">Admin</Link>
                 )}

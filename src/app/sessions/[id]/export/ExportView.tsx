@@ -8,6 +8,7 @@ import { Banner, Button, Card, Spinner } from "@/components/ui";
 import { fillGradebook, parseGradebook, simpleCsv, type ExportRow, type Gradebook } from "@/lib/export";
 import { createClient } from "@/lib/supabase/client";
 import type { Assignment } from "@/lib/types";
+import PostToCanvas from "./PostToCanvas";
 
 function download(name: string, csv: string) {
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
@@ -24,7 +25,7 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(
 
 export default function ExportView({ sessionId, assignment }: { sessionId: string; assignment: Assignment }) {
   const router = useRouter();
-  const { session, rows, loading } = useSessionData(sessionId);
+  const { session, setSession, rows, loading } = useSessionData(sessionId);
   const [confirmed, setConfirmed] = useState(false);
   const [exported, setExported] = useState(false);
   const [deleteNow, setDeleteNow] = useState(true);
@@ -99,7 +100,7 @@ export default function ExportView({ sessionId, assignment }: { sessionId: strin
       <div>
         <Link href={`/sessions/${sessionId}`} className="text-sm text-slate-500 hover:underline">← Back to review</Link>
         <h1 className="text-2xl font-semibold tracking-tight">Export grades</h1>
-        <p className="text-sm text-slate-600">Nothing is sent to students or Canvas. You download the files and upload them yourself.</p>
+        <p className="text-sm text-slate-600">Nothing is sent to students or Canvas unless you choose “Post to Canvas” below and confirm the list.</p>
       </div>
 
       {unapproved.length > 0 && !confirmed && (
@@ -143,6 +144,17 @@ export default function ExportView({ sessionId, assignment }: { sessionId: strin
         )}
         {gbResult && <p className="text-sm text-emerald-700">{gbResult}</p>}
       </Card>
+
+      {session && (
+        <div className={allowed ? "" : "pointer-events-none opacity-50"}>
+          <PostToCanvas
+            session={session}
+            entries={rows.map((r, i) => ({ row: r, score: exportRows[i].final_score, comment: exportRows[i].student_comment ?? "" }))}
+            onSessionChange={(patch) => setSession({ ...session, ...patch })}
+            onPosted={markExported}
+          />
+        </div>
+      )}
 
       {exported && (
         <Card className="space-y-3 border-indigo-300 p-5" data-testid="delete-card">

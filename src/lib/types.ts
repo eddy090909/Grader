@@ -142,6 +142,7 @@ export interface Grade {
   history: unknown[];
   validation_failures: number;
   pending_step?: "escalate" | null;
+  canvas_posted_at?: string | null;
   counted_in_usage?: boolean;
   input_tokens: number;
   output_tokens: number;
@@ -177,6 +178,9 @@ export interface GradingSession {
   mistake_groups: MistakeGroup[] | null;
   calibration: SessionCalibration | null;
   comment_tone: "encouraging" | "brief";
+  canvas_course_id?: string | null;
+  canvas_assignment_id?: string | null;
+  canvas_assignment_name?: string | null;
   session_cost_usd: number;
   created_at: string;
   expires_at: string;

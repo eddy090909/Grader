@@ -41,7 +41,8 @@ The sample class is in `seed/canvas-submissions.zip` (assignment “Positive / n
 2. In Supabase Auth: enable Email (magic link) and Google; add `https://<your-domain>/auth/callback` to redirect URLs.
 3. In Vercel, set every variable from `.env.example`. `vercel.json` schedules the daily cleanup cron, which
    calls `/api/cron/cleanup` with `Authorization: Bearer $CRON_SECRET`.
-4. Run `npm run eval:models` once with real keys before launch.
+4. Optional Canvas integration: set `CANVAS_TOKEN_ENCRYPTION_KEY`; each TA connects their own token in Settings.
+5. Run `npm run eval:models` once with real keys before launch.
 
 ## How grading works
 

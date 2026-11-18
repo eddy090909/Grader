@@ -6,6 +6,7 @@ import { detectEntryFile } from "@/lib/grading/entry";
 import { createClient } from "@/lib/supabase/client";
 import type { Assignment } from "@/lib/types";
 import { Badge, Banner, Button, Card, Spinner, inputClass } from "../ui";
+import CanvasSource, { type CanvasPick } from "./CanvasSource";
 
 export const PRIVACY_NOTE =
   "Student names are never sent to the AI — it only sees “Student 1”, “Student 2”, and names written in code comments are removed first. Student code, run results and names are deleted when you export, or automatically after 30 days, whichever comes first. We keep assignments, rubrics, tests, rules and anonymous class-level stats.";
@@ -28,6 +29,8 @@ export default function UploadStep({
   const [dragging, setDragging] = useState(false);
   const [entryChoice, setEntryChoice] = useState<string>("");
   const [calibrate, setCalibrate] = useState(false);
+  const [source, setSource] = useState<"zip" | "canvas">("zip");
+  const [canvasPick, setCanvasPick] = useState<CanvasPick | null>(null);
 
   async function handleFile(file: File) {
     setError(null);
@@ -118,6 +121,9 @@ export default function UploadStep({
         status: "grading",
         entry_choice: entryChoice || null,
         calibration: calibrate && rows.length > 2 ? { requested: true, examples: [] } : null,
+        ...(canvasPick
+          ? { canvas_course_id: canvasPick.courseId, canvas_assignment_id: canvasPick.assignmentId, canvas_assignment_name: canvasPick.assignmentName }
+          : {}),
       })
       .eq("id", sessionId);
     onDone();
@@ -130,6 +136,32 @@ export default function UploadStep({
       </Banner>
 
       {!students && (
+        <div className="flex gap-1 text-sm" role="tablist">
+          {(["zip", "canvas"] as const).map((src) => (
+            <button
+              key={src}
+              role="tab"
+              aria-selected={source === src}
+              onClick={() => setSource(src)}
+              className={`rounded-md px-3 py-1.5 ${source === src ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+            >
+              {src === "zip" ? "Upload Canvas zip" : "Pull from Canvas"}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {!students && source === "canvas" && (
+        <CanvasSource
+          onLoaded={(st, ign, pick) => {
+            setStudents(st);
+            setIgnored(ign);
+            setCanvasPick(pick);
+          }}
+        />
+      )}
+
+      {!students && source === "zip" && (
         <label
           onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
           onDragLeave={() => setDragging(false)}
@@ -156,11 +188,13 @@ export default function UploadStep({
             <div>
               <h2 className="text-lg font-semibold">Check the grouping</h2>
               <p className="text-sm text-slate-600">
-                {students.length} students. Fix names or move files if something looks off, then run.
+                {students.length} students{canvasPick ? ` from Canvas “${canvasPick.assignmentName}”` : ""}. Fix names or move files if something looks off, then run.
               </p>
             </div>
             <div className="flex gap-2">
-              <Button onClick={() => { setStudents(null); setIgnored([]); }}>Choose a different zip</Button>
+              <Button onClick={() => { setStudents(null); setIgnored([]); setCanvasPick(null); }}>
+                {canvasPick ? "Start over" : "Choose a different zip"}
+              </Button>
               <Button variant="primary" onClick={runAll} disabled={busy} data-testid="run-grade-all">
                 {busy ? <Spinner /> : null} Run and grade all
               </Button>
