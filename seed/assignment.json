@@ -1,0 +1,22 @@
+{
+  "id": "00000000-0000-4000-8000-000000000001",
+  "title": "Positive / negative / zero, repeat 10 times",
+  "instructions": "Write a program that asks the user for a number 10 times. For each number, print \"positive\", \"negative\", or \"zero\".\n\nIf the user types something that isn't a number, print \"Invalid input\" and ask again. Invalid entries don't count toward the 10.",
+  "entry_filename": "main.py",
+  "tests": [
+    { "id": "t_positive", "name": "positive numbers", "stdin_inputs": ["5", "12", "3", "7", "1", "99", "8", "4", "6", "2"], "expected": "positive", "match": "contains", "case_insensitive": true },
+    { "id": "t_negative", "name": "negative numbers", "stdin_inputs": ["-5", "-12", "-3", "-7", "-1", "-99", "-8", "-4", "-6", "-2"], "expected": "negative", "match": "contains", "case_insensitive": true },
+    { "id": "t_zero", "name": "zero input", "stdin_inputs": ["0", "0", "0", "0", "0", "0", "0", "0", "0", "0"], "expected": "zero", "match": "contains", "case_insensitive": true },
+    { "id": "t_ten", "name": "asks exactly 10 times", "stdin_inputs": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "-5"], "expected": "negative", "match": "contains", "case_insensitive": true },
+    { "id": "t_invalid", "name": "non-numeric input", "stdin_inputs": ["abc", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], "expected": "invalid", "match": "contains", "case_insensitive": true }
+  ],
+  "rubric_items": [
+    { "id": "r_positive", "description": "Prints \"positive\" for positive numbers", "points": 2, "severity": "implementation", "linked_test_ids": ["t_positive"], "partial_credit_allowed": false },
+    { "id": "r_negative", "description": "Prints \"negative\" for negative numbers", "points": 2, "severity": "implementation", "linked_test_ids": ["t_negative"], "partial_credit_allowed": false },
+    { "id": "r_zero", "description": "Prints \"zero\" for 0", "points": 2, "severity": "implementation", "linked_test_ids": ["t_zero"], "partial_credit_allowed": false },
+    { "id": "r_loop", "description": "Asks exactly 10 times", "points": 2, "severity": "implementation", "linked_test_ids": ["t_ten"], "partial_credit_allowed": true },
+    { "id": "r_invalid", "description": "Handles non-numeric input without crashing", "points": 2, "severity": "implementation", "linked_test_ids": ["t_invalid"], "partial_credit_allowed": true },
+    { "id": "r_style", "description": "Readable code: clear names, spacing, comments", "points": 1, "severity": "minor", "linked_test_ids": [], "partial_credit_allowed": true }
+  ],
+  "rules": []
+}

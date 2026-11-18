@@ -1,0 +1,313 @@
+"use client";
+import Link from "next/link";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatUsd } from "@/config/pricing";
+import type { Assignment, Deduction, GradingSession, QueueColor } from "@/lib/types";
+import { Badge, Banner, Button, Card, Spinner } from "../ui";
+import MistakeGroups, { type GroupView } from "./MistakeGroups";
+import StudentDetail from "./StudentDetail";
+import { finalScore, saveGrade, suggestion } from "./gradeOps";
+import type { useGradingDriver } from "./useGradingDriver";
+import type { Row } from "./useSessionData";
+
+const COLOR: Record<QueueColor, { dot: string; label: string; badge: "green" | "yellow" | "red" }> = {
+  green: { dot: "bg-emerald-500", label: "Looks good", badge: "green" },
+  yellow: { dot: "bg-amber-400", label: "Check", badge: "yellow" },
+  red: { dot: "bg-red-500", label: "Needs you", badge: "red" },
+};
+
+export default function ReviewScreen({
+  assignment,
+  session,
+  rows,
+  patchRow,
+  setRows,
+  driver,
+  usage,
+  extraPanels,
+  onSaveRule,
+}: {
+  assignment: Assignment;
+  session: GradingSession;
+  rows: Row[];
+  patchRow: (id: string, p: Partial<Row>) => void;
+  setRows: (fn: (rows: Row[]) => Row[]) => void;
+  driver: ReturnType<typeof useGradingDriver>;
+  usage: { cap: number; used: number; capReached: boolean; aiConfigured: boolean } | null;
+  extraPanels?: React.ReactNode;
+  onSaveRule?: (view: GroupView, change: { points?: number; removed?: boolean }) => void;
+}) {
+  const [view, setView] = useState<"groups" | "students">("groups");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [filter, setFilter] = useState<QueueColor | "all" | "unapproved">("all");
+  const [regrading, setRegrading] = useState<string | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const scoreRef = useRef<HTMLInputElement>(null);
+  const rubric = assignment.rubric_items;
+
+  const working = driver.phase === "running" || driver.phase === "grading" || driver.phase === "grouping";
+  const visible = useMemo(
+    () =>
+      rows.filter((r) =>
+        filter === "all" ? true : filter === "unapproved" ? !r.grade?.approved : r.grade?.queue_color === filter,
+      ),
+    [rows, filter],
+  );
+  const counts = useMemo(() => {
+    const c = { green: 0, yellow: 0, red: 0, approved: 0, graded: 0 };
+    rows.forEach((r) => {
+      if (r.grade?.queue_color) c[r.grade.queue_color]++;
+      if (r.grade?.approved) c.approved++;
+      if (r.grade?.status === "done") c.graded++;
+    });
+    return c;
+  }, [rows]);
+  const cost = rows.reduce((s, r) => s + Number(r.grade?.cost_usd ?? 0), 0) + Number(session.session_cost_usd ?? 0);
+  const testsOnly = rows.some((r) => r.grade?.grading_mode === "tests_only") || driver.notice !== null;
+
+  const open = useCallback((id: string) => {
+    setView("students");
+    setFilter("all");
+    setSelected(id);
+    setExpanded(id);
+    setTimeout(() => document.getElementById(`row-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 50);
+  }, []);
+
+  const approve = useCallback(
+    async (row: Row) => {
+      if (!row.grade || row.grade.status !== "done") return;
+      const score = finalScore(rubric, row.grade);
+      const patch = { approved: true, approved_at: new Date().toISOString(), final_score: score };
+      patchRow(row.id, { grade: { ...row.grade, ...patch } });
+      try {
+        await saveGrade(row.grade.id, patch);
+      } catch (e) {
+        alert((e as Error).message);
+        return;
+      }
+      // open the next unapproved student
+      const idx = visible.findIndex((r) => r.id === row.id);
+      const next = [...visible.slice(idx + 1), ...visible.slice(0, idx)].find((r) => !r.grade?.approved && r.id !== row.id);
+      if (next) open(next.id);
+      else setExpanded(null);
+    },
+    [rubric, patchRow, visible, open],
+  );
+
+  async function approveAllGreen() {
+    const greens = rows.filter((r) => r.grade?.queue_color === "green" && !r.grade.approved && r.grade.status === "done");
+    if (!greens.length) return;
+    setBulkBusy(true);
+    const at = new Date().toISOString();
+    try {
+      await Promise.all(
+        greens.map(async (r) => {
+          const patch = { approved: true, approved_at: at, final_score: finalScore(rubric, r.grade) };
+          await saveGrade(r.grade!.id, patch);
+          patchRow(r.id, { grade: { ...r.grade!, ...patch } });
+        }),
+      );
+    } catch (e) {
+      alert((e as Error).message);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  // Keyboard shortcuts: j/k move, a approve, e edit score, Enter toggle.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const t = e.target as HTMLElement;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) {
+        if (e.key === "Escape") (t as HTMLInputElement).blur();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const idx = visible.findIndex((r) => r.id === selected);
+      if (e.key === "j" || e.key === "k") {
+        e.preventDefault();
+        if (view !== "students") setView("students");
+        const nextIdx = e.key === "j" ? Math.min(visible.length - 1, idx + 1) : Math.max(0, idx - 1);
+        const next = visible[nextIdx === -1 ? 0 : nextIdx];
+        if (next) {
+          setSelected(next.id);
+          if (expanded) setExpanded(next.id);
+          document.getElementById(`row-${next.id}`)?.scrollIntoView({ block: "nearest" });
+        }
+      } else if (e.key === "a" && selected) {
+        e.preventDefault();
+        const row = rows.find((r) => r.id === selected);
+        if (row) approve(row);
+      } else if (e.key === "e" && selected) {
+        e.preventDefault();
+        setView("students");
+        setExpanded(selected);
+        setTimeout(() => scoreRef.current?.focus(), 30);
+      } else if (e.key === "Enter" && selected) {
+        setExpanded((x) => (x === selected ? null : selected));
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [visible, selected, expanded, view, rows, approve]);
+
+  function patchRows(updates: { id: string; deductions: Deduction[] }[]) {
+    setRows((rs) => rs.map((r) => {
+      const u = updates.find((x) => x.id === r.id);
+      return u && r.grade ? { ...r, grade: { ...r.grade, deductions: u.deductions } } : r;
+    }));
+  }
+
+  return (
+    <div className="space-y-4">
+      {working && (
+        <Card className="flex items-center gap-3 p-4" >
+          <Spinner className="text-indigo-600" />
+          <div className="flex-1">
+            <div className="text-sm font-medium" data-testid="progress">
+              {driver.phase === "running" && `Running ${Math.min(driver.progress.done + 1, driver.progress.total)} of ${driver.progress.total}`}
+              {driver.phase === "grading" && `Grading ${driver.progress.done} of ${driver.progress.total}`}
+              {driver.phase === "grouping" && "Grouping similar mistakes…"}
+            </div>
+            <div className="mt-1.5 h-1.5 overflow-hidden rounded bg-slate-100">
+              <div className="h-full bg-indigo-500 transition-all" style={{ width: `${driver.progress.total ? (driver.progress.done / driver.progress.total) * 100 : 0}%` }} />
+            </div>
+            {driver.phase === "running" && driver.progress.done === 0 && (
+              <p className="mt-1 text-xs text-slate-500">Starting Python in your browser — the first run takes a few seconds.</p>
+            )}
+          </div>
+        </Card>
+      )}
+
+      {testsOnly && (
+        <Banner tone="warn">
+          <b>Tests-only mode.</b>{" "}
+          {usage?.capReached || driver.notice === "cap"
+            ? `You've used this month's ${usage?.cap ?? ""} AI-graded submissions, so the rest were graded from test results alone. Nothing already graded is lost — ask an admin to raise your limit if you need more.`
+            : "AI grading isn't available on this server, so submissions were graded from test results alone."}{" "}
+          Test-linked items are scored from pass/fail; score the other items yourself. Everything else works the same.
+        </Banner>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex items-center gap-3 text-sm">
+          {(["green", "yellow", "red"] as const).map((c) => (
+            <button key={c} onClick={() => { setFilter(filter === c ? "all" : c); setView("students"); }} className={`flex items-center gap-1.5 rounded px-2 py-1 ${filter === c ? "bg-slate-200" : "hover:bg-slate-100"}`}>
+              <span className={`h-2.5 w-2.5 rounded-full ${COLOR[c].dot}`} />
+              {counts[c]} {COLOR[c].label.toLowerCase()}
+            </button>
+          ))}
+          <span className="text-slate-500">· {counts.approved}/{rows.length} approved</span>
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          {!working && cost > 0 && (
+            <span className="text-sm text-slate-500" data-testid="class-cost">This class cost about {formatUsd(cost)}</span>
+          )}
+          <Button onClick={approveAllGreen} disabled={bulkBusy || working || !rows.some((r) => r.grade?.queue_color === "green" && !r.grade.approved)} data-testid="approve-green">
+            {bulkBusy ? <Spinner /> : null} Approve all green
+          </Button>
+          <Link href={`/sessions/${session.id}/export`} className="rounded-md bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-700" data-testid="go-export">
+            Export →
+          </Link>
+        </div>
+      </div>
+
+      {extraPanels}
+
+      <div className="flex items-center gap-1 border-b border-slate-200">
+        {(["groups", "students"] as const).map((v) => (
+          <button
+            key={v}
+            onClick={() => setView(v)}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${view === v ? "border-indigo-600 text-indigo-700" : "border-transparent text-slate-500 hover:text-slate-800"}`}
+          >
+            {v === "groups" ? "Mistake groups" : `Students (${rows.length})`}
+          </button>
+        ))}
+        <span className="ml-auto hidden text-xs text-slate-400 sm:inline">
+          <kbd>j</kbd>/<kbd>k</kbd> move · <kbd>a</kbd> approve · <kbd>e</kbd> edit score · <kbd>Enter</kbd> open
+        </span>
+      </div>
+
+      {view === "groups" ? (
+        <MistakeGroups groups={session.mistake_groups} rows={rows} assignment={assignment} patchRows={patchRows} onOpenStudent={open} onSaveRule={onSaveRule} />
+      ) : (
+        <Card className="overflow-hidden">
+          <div className="flex gap-2 border-b border-slate-100 px-3 py-2 text-xs">
+            {(["all", "unapproved"] as const).map((f) => (
+              <button key={f} onClick={() => setFilter(f)} className={`rounded px-2 py-0.5 ${filter === f ? "bg-slate-200" : "hover:bg-slate-100"}`}>{f}</button>
+            ))}
+          </div>
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="w-6 px-3 py-2" />
+                <th className="px-3 py-2">Student</th>
+                <th className="px-3 py-2">Tests</th>
+                <th className="px-3 py-2 text-right">Suggested</th>
+                <th className="px-3 py-2 text-right">Final</th>
+                <th className="px-3 py-2">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((r) => {
+                const g = r.grade;
+                const passed = r.results.filter((x) => x.passed).length;
+                const busy = driver.busyIds.has(r.id);
+                const err = driver.errors[r.id] ?? (g?.status === "error" ? g.error ?? "Grading failed" : undefined);
+                return (
+                  <Fragment key={r.id}>
+                    <tr
+                      id={`row-${r.id}`}
+                      onClick={() => { setSelected(r.id); setExpanded(expanded === r.id ? null : r.id); }}
+                      className={`cursor-pointer border-t border-slate-100 ${selected === r.id ? "bg-indigo-50" : "hover:bg-slate-50"}`}
+                      data-testid="student-row"
+                    >
+                      <td className="px-3 py-2">
+                        <span className={`inline-block h-2.5 w-2.5 rounded-full ${g?.queue_color ? COLOR[g.queue_color].dot : "bg-slate-200"}`} title={g?.queue_color ? COLOR[g.queue_color].label : "Not graded"} />
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="font-medium">{r.student_name}</div>
+                        <div className="text-xs text-slate-400">{r.anon_label}{r.is_late && <span className="ml-1.5 text-orange-600">LATE</span>}</div>
+                      </td>
+                      <td className="px-3 py-2 text-slate-600">{r.results.length ? `${passed}/${r.results.length}` : "—"}</td>
+                      <td className="px-3 py-2 text-right text-slate-600">{suggestion(rubric, g) ?? "—"}</td>
+                      <td className="px-3 py-2 text-right font-medium">{g?.status === "done" ? `${finalScore(rubric, g)} / ${g.max_score}` : "—"}</td>
+                      <td className="px-3 py-2">
+                        {busy ? <Spinner className="text-slate-400" /> : err ? (
+                          <span className="flex items-center gap-2">
+                            <Badge color="red">error</Badge>
+                            <Button size="sm" onClick={(e) => { e.stopPropagation(); driver.retry(r.id); }}>Retry</Button>
+                          </span>
+                        ) : g?.approved ? <Badge color="green">approved</Badge> : g?.status === "done" ? <Badge>suggestion</Badge> : <span className="text-xs text-slate-400">waiting</span>}
+                      </td>
+                    </tr>
+                    {expanded === r.id && (
+                      <tr>
+                        <td colSpan={6} className="border-t border-slate-100 p-0">
+                          <StudentDetail
+                            ref={scoreRef}
+                            row={r}
+                            assignment={assignment}
+                            patchRow={patchRow}
+                            onApprove={() => approve(r)}
+                            regrading={regrading === r.id || busy}
+                            onRegrade={async () => { setRegrading(r.id); await driver.regradeStronger(r.id); setRegrading(null); }}
+                            error={err}
+                            onRetry={() => driver.retry(r.id)}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+          {!visible.length && <p className="p-6 text-center text-sm text-slate-500">Nobody here.</p>}
+        </Card>
+      )}
+    </div>
+  );
+}

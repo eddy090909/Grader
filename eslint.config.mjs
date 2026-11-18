@@ -18,6 +18,9 @@ const eslintConfig = [
       "out/**",
       "build/**",
       "next-env.d.ts",
+      "public/pyodide/**",
+      "test-results/**",
+      "playwright-report/**",
     ],
   },
 ];
