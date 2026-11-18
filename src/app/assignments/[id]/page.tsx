@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth";
 import type { Assignment } from "@/lib/types";
 import { Badge, Card } from "@/components/ui";
-import { StartGradingButton, DeleteAssignmentButton } from "./actions";
+import { StartGradingButton, DeleteAssignmentButton, RulesList } from "./actions";
 
 export const dynamic = "force-dynamic";
 
@@ -67,11 +67,11 @@ export default async function AssignmentPage({ params }: { params: Promise<{ id:
           {a.rules.length > 0 && (
             <>
               <h2 className="mb-2 mt-5 font-medium">Rules from TA decisions</h2>
-              <ul className="list-disc pl-5 text-sm text-slate-700">
-                {a.rules.map((r) => (
-                  <li key={r.id}>“{r.match}”: {r.action === "never deduct" ? "never deduct" : `deduct ${r.points} pt`}</li>
-                ))}
-              </ul>
+              <RulesList
+                assignmentId={a.id}
+                rules={a.rules}
+                canRemove={a.rules.map((r) => r.created_by === session.user.id || canEdit)}
+              />
             </>
           )}
         </Card>

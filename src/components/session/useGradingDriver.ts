@@ -9,7 +9,7 @@ import { runTests } from "@/lib/sandbox/runner";
 import type { Assignment, GradingSession, MistakeGroup } from "@/lib/types";
 import type { Row } from "./useSessionData";
 
-export type Phase = "idle" | "running" | "grading" | "grouping" | "done";
+export type Phase = "idle" | "running" | "calibrating" | "grading" | "grouping" | "done";
 
 interface StepResponse {
   status: "done" | "continue" | "error";
@@ -127,7 +127,12 @@ export function useGradingDriver(opts: {
       await reload();
     }
 
-    // 2. Grade anything without a finished grade.
+    // 2. "Grade 2 yourself first": pause until the TA has graded two examples.
+    const { data: cal } = await sb.from("grading_sessions").select("calibration").eq("id", sessionId).single();
+    const calibration = cal?.calibration as { requested?: boolean; examples?: unknown[] } | null;
+    if (calibration?.requested && (calibration.examples?.length ?? 0) < 2) return "calibrate" as const;
+
+    // 3. Grade anything without a finished grade.
     const { data: fresh } = await sb.from("submissions").select("id, grades(status)").eq("session_id", sessionId);
     const toGrade = (fresh ?? [])
       .filter((s) => {
@@ -149,16 +154,30 @@ export function useGradingDriver(opts: {
     return toGrade.length > 0 || toRun.length > 0;
   }, [assignment.tests, gradeOne, reload, sessionId]);
 
+  const finish = useCallback(
+    async (didWork: boolean | "calibrate") => {
+      if (didWork === "calibrate") {
+        await reload();
+        setPhase("calibrating");
+        return;
+      }
+      if (didWork || !session?.mistake_groups) await buildGroups();
+      await reload();
+      setPhase("done");
+    },
+    [buildGroups, reload, session?.mistake_groups],
+  );
+
   useEffect(() => {
     if (loading || !session || started.current || rows.length === 0) return;
     started.current = true;
-    (async () => {
-      const didWork = await runPipeline(rows);
-      if (didWork || !session.mistake_groups) await buildGroups();
-      await reload();
-      setPhase("done");
-    })();
-  }, [loading, session, rows, runPipeline, buildGroups, reload]);
+    (async () => finish(await runPipeline(rows)))();
+  }, [loading, session, rows, runPipeline, finish]);
+
+  /** After calibration is saved (or skipped), grade the rest. */
+  const resume = useCallback(async () => {
+    await finish(await runPipeline([]));
+  }, [finish, runPipeline]);
 
   const retry = useCallback(async (id: string) => {
     await gradeOne(id, { reset: true });
@@ -171,5 +190,5 @@ export function useGradingDriver(opts: {
     return ok;
   }, [gradeOne, reload]);
 
-  return { phase, progress, errors, busyIds, notice, retry, regradeStronger, rebuildGroups: buildGroups };
+  return { phase, progress, errors, busyIds, notice, retry, regradeStronger, resume, rebuildGroups: buildGroups };
 }

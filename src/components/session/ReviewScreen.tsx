@@ -4,7 +4,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { formatUsd } from "@/config/pricing";
 import type { Assignment, Deduction, GradingSession, QueueColor } from "@/lib/types";
 import { Badge, Banner, Button, Card, Spinner } from "../ui";
-import MistakeGroups, { type GroupView } from "./MistakeGroups";
+import MistakeGroups from "./MistakeGroups";
+import RuleOffer, { type RuleOfferState } from "./RuleOffer";
 import StudentDetail from "./StudentDetail";
 import { finalScore, saveGrade, suggestion } from "./gradeOps";
 import type { useGradingDriver } from "./useGradingDriver";
@@ -25,7 +26,7 @@ export default function ReviewScreen({
   driver,
   usage,
   extraPanels,
-  onSaveRule,
+  onToneChange,
 }: {
   assignment: Assignment;
   session: GradingSession;
@@ -35,7 +36,7 @@ export default function ReviewScreen({
   driver: ReturnType<typeof useGradingDriver>;
   usage: { cap: number; used: number; capReached: boolean; aiConfigured: boolean } | null;
   extraPanels?: React.ReactNode;
-  onSaveRule?: (view: GroupView, change: { points?: number; removed?: boolean }) => void;
+  onToneChange?: (t: "encouraging" | "brief") => void;
 }) {
   const [view, setView] = useState<"groups" | "students">("groups");
   const [selected, setSelected] = useState<string | null>(null);
@@ -44,6 +45,48 @@ export default function ReviewScreen({
   const [regrading, setRegrading] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const scoreRef = useRef<HTMLInputElement>(null);
+  const [ruleOffer, setRuleOffer] = useState<(RuleOfferState & { sourceRowId?: string }) | null>(null);
+  const nameForLabel = useCallback((label: string) => rows.find((r) => r.anon_label === label)?.student_name, [rows]);
+
+  const labelForTag = useCallback(
+    (tag: string | undefined, fallback: string) =>
+      (tag && session.mistake_groups?.find((g) => g.tags.includes(tag))?.label) || fallback,
+    [session.mistake_groups],
+  );
+
+  /** TA changed or removed a deduction on one student: offer to apply it to similar ones / save a rule. */
+  const offerFromDeduction = useCallback(
+    (row: Row, d: Deduction, change: { points?: number; removed?: boolean }) => {
+      const similar = rows.filter(
+        (r) => r.id !== row.id && r.grade?.deductions.some((x) => x.issue_tag && x.issue_tag === d.issue_tag && !x.removed),
+      );
+      setRuleOffer({
+        tag: d.issue_tag,
+        label: labelForTag(d.issue_tag, d.issue_tag ?? d.reason_ta),
+        rubricItemId: d.rubric_item_id,
+        change,
+        similarCount: similar.length,
+        sourceRowId: row.id,
+      });
+    },
+    [rows, labelForTag],
+  );
+
+  async function applyOfferToAll() {
+    if (!ruleOffer?.tag) return;
+    const { tag, change, sourceRowId } = ruleOffer;
+    const updates: { id: string; deductions: Deduction[] }[] = [];
+    for (const r of rows) {
+      if (r.id === sourceRowId || !r.grade) continue;
+      if (!r.grade.deductions.some((x) => x.issue_tag === tag)) continue;
+      const deductions = r.grade.deductions.map((x) =>
+        x.issue_tag === tag ? { ...x, ...(change.removed ? { removed: true } : { override_points: change.points, removed: false }) } : x,
+      );
+      await saveGrade(r.grade.id, { deductions });
+      updates.push({ id: r.id, deductions });
+    }
+    patchRows(updates);
+  }
   const rubric = assignment.rubric_items;
 
   const working = driver.phase === "running" || driver.phase === "grading" || driver.phase === "grouping";
@@ -161,6 +204,16 @@ export default function ReviewScreen({
 
   return (
     <div className="space-y-4">
+      {ruleOffer && (
+        <RuleOffer
+          key={`${ruleOffer.label}-${JSON.stringify(ruleOffer.change)}`}
+          offer={ruleOffer}
+          assignmentId={assignment.id}
+          onApplyAll={ruleOffer.tag ? applyOfferToAll : undefined}
+          onClose={() => setRuleOffer(null)}
+        />
+      )}
+
       {working && (
         <Card className="flex items-center gap-3 p-4" >
           <Spinner className="text-indigo-600" />
@@ -231,7 +284,16 @@ export default function ReviewScreen({
       </div>
 
       {view === "groups" ? (
-        <MistakeGroups groups={session.mistake_groups} rows={rows} assignment={assignment} patchRows={patchRows} onOpenStudent={open} onSaveRule={onSaveRule} />
+        <MistakeGroups
+          groups={session.mistake_groups}
+          rows={rows}
+          assignment={assignment}
+          patchRows={patchRows}
+          onOpenStudent={open}
+          onSaveRule={(v, change) =>
+            setRuleOffer({ tag: undefined, label: v.group.label, rubricItemId: v.itemId ?? "", change, similarCount: 0 })
+          }
+        />
       ) : (
         <Card className="overflow-hidden">
           <div className="flex gap-2 border-b border-slate-100 px-3 py-2 text-xs">
@@ -296,6 +358,10 @@ export default function ReviewScreen({
                             onRegrade={async () => { setRegrading(r.id); await driver.regradeStronger(r.id); setRegrading(null); }}
                             error={err}
                             onRetry={() => driver.retry(r.id)}
+                            onOverride={(d, change) => offerFromDeduction(r, d, change)}
+                            nameForLabel={nameForLabel}
+                            tone={session.comment_tone}
+                            onToneChange={onToneChange}
                           />
                         </td>
                       </tr>

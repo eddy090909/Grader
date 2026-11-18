@@ -8,7 +8,8 @@ import { createAdminClient } from "../supabase/server";
 import { gradeSubmission, type AiCallResult } from "../ai";
 import { lineCounts, scrubName } from "../ai/prompt";
 import { config } from "../config";
-import type { Assignment, Deduction, Flag, Grade, GradingMode, RunResult, Submission } from "../types";
+import type { Assignment, CalibrationExample, Deduction, Flag, Grade, GradingMode, RunResult, SessionCalibration, Submission } from "../types";
+import { numberLines } from "../ai/prompt";
 import { queueColor } from "./queue";
 import { computeItemScores, maxScore, totalScore } from "./scoring";
 import { gradeFromTests, judgmentItems, planGrading, shouldEscalate } from "./tiers";
@@ -26,7 +27,7 @@ interface Loaded {
   assignment: Assignment;
   results: RunResult[];
   grade: Grade | null;
-  calibration: unknown;
+  calibration: CalibrationExample[];
 }
 
 async function load(user: SessionUser, submissionId: string): Promise<Loaded | string> {
@@ -39,7 +40,29 @@ async function load(user: SessionUser, submissionId: string): Promise<Loaded | s
   if (!assignment) return "This session's assignment no longer exists.";
   const { data: results } = await sb.from("run_results").select("*").eq("submission_id", submissionId);
   const { data: grade } = await sb.from("grades").select("*").eq("submission_id", submissionId).maybeSingle<Grade>();
-  return { submission, assignment, results: (results ?? []) as RunResult[], grade, calibration: session.calibration };
+  const calibration = await loadCalibration(user, session.calibration as SessionCalibration | null, assignment);
+  return { submission, assignment, results: (results ?? []) as RunResult[], grade, calibration };
+}
+
+/** Few-shot examples from "Grade 2 yourself first": the TA's scores plus the (scrubbed) code they graded. */
+async function loadCalibration(user: SessionUser, cal: SessionCalibration | null, assignment: Assignment): Promise<CalibrationExample[]> {
+  const examples = cal?.examples ?? [];
+  if (!examples.length) return [];
+  const ids = examples.map((e) => e.submission_id);
+  const { data: subs } = await user.supabase.from("submissions").select("id, student_name, files, run_results(test_id, passed)").in("id", ids);
+  return examples.map((e) => {
+    const sub = subs?.find((s) => s.id === e.submission_id);
+    if (!sub) return e;
+    const files = sub.files as Record<string, string>;
+    const code = Object.keys(files)
+      .sort()
+      .map((f) => `### ${f}\n\`\`\`python\n${numberLines(scrubName(files[f], sub.student_name).slice(0, 6000))}\n\`\`\``)
+      .join("\n");
+    const results = ((sub.run_results ?? []) as { test_id: string; passed: boolean }[])
+      .map((r) => `${assignment.tests.find((t) => t.id === r.test_id)?.name ?? r.test_id}: ${r.passed ? "passed" : "FAILED"}`)
+      .join("; ");
+    return { ...e, code, results };
+  });
 }
 
 /** Flags derived from the run itself (independent of who grades it). */
@@ -94,6 +117,13 @@ async function save(_user: SessionUser, submissionId: string, patch: Partial<Gra
   if (error) throw new Error(`Couldn't save the grade: ${error.message}`);
 }
 
+function calibrationFinal(cal: CalibrationExample[], submissionId: string) {
+  const ex = cal.find((c) => c.submission_id === submissionId);
+  if (!ex) return { final_score: null };
+  const total = Math.round(ex.items.reduce((s, i) => s + (Number(i.points_awarded) || 0), 0) * 100) / 100;
+  return { final_score: total, ...(ex.comment ? { student_comment: ex.comment } : {}) };
+}
+
 export async function gradeStep(
   user: SessionUser,
   submissionId: string,
@@ -142,7 +172,7 @@ export async function gradeStep(
       assignment, results, deductions: t.deductions, unscored: t.unscored, confidence: t.confidence,
       flags, issueTags: t.issue_tags, mode: t.mode, model: null,
     });
-    await save(user, submissionId, { ...record, pending_step: null });
+    await save(user, submissionId, { ...record, pending_step: null, ...calibrationFinal(loaded.calibration, submissionId) });
     return { status: "done", grade: record, message: plan.mode === "tests_only" ? (plan.reason === "cap" ? "cap" : "no_key") : undefined };
   }
 
@@ -157,7 +187,7 @@ export async function gradeStep(
   const call: AiCallResult<unknown> = await gradeSubmission({
     model,
     assignment,
-    calibration: loaded.calibration as never,
+    calibration: loaded.calibration,
     anonLabel: submission.anon_label,
     files: scrubbed,
     entryFile: submission.entry_file,
@@ -251,8 +281,8 @@ export async function gradeStep(
     history,
     counted_in_usage: alreadyCounted || firstCount,
     pending_step: escalateReason ? "escalate" : null,
-    // keep the review fresh after a re-grade
-    final_score: null,
+    // keep the review fresh after a re-grade; a hand-graded calibration example keeps the TA's score
+    ...calibrationFinal(loaded.calibration, submissionId),
     approved: false,
     approved_at: null,
   });

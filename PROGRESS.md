@@ -2,7 +2,7 @@
 
 ## Phase 1 — Core ✅
 
-**Acceptance:** 50 unit tests pass (`npm test`), Playwright happy path + admin test pass in mock-AI mode
+**Acceptance:** unit tests pass (`npm test`), Playwright happy path + admin test pass in mock-AI mode
 against a local Supabase stack (`npm run build && npm run test:e2e`), typecheck and lint clean.
 
 ### What works
@@ -62,8 +62,38 @@ against a local Supabase stack (`npm run build && npm run test:e2e`), typecheck 
   live API here (no key in this environment). Run `npm run eval:models` with real keys before launch.
 - Google OAuth needs provider credentials in Supabase; only the magic-link path is exercised by tests.
 
-## Phase 2 — Smarter
-Not started.
+## Phase 2 — Smarter ✅
+
+**Acceptance:** 58 unit tests pass; Playwright (3 tests: Phase 1 happy path, admin caps, Phase 2 path) passes in
+mock-AI mode; typecheck and lint clean.
+
+### What works
+- **Overrides become shared rules**: when a TA changes a deduction's points or removes it (in a student's detail or
+  on a mistake-group card), an “Apply to all similar?” panel offers to apply the same change to every other student
+  with that mistake, and to save it as an assignment rule (`{"match": "…", "action": "never deduct"}` or
+  `{"match": "…", "points": N}`). Rules live on the shared assignment (any TA grading it can add one; a newer rule
+  for the same mistake replaces the older one), are included in every grading prompt, and are listed on the
+  assignment page where the rule's author, the assignment's creator or an admin can remove them. The setup form no
+  longer overwrites rules when saving.
+- **Calibration (“Grade 2 yourself first”)**: optional checkbox on the upload screen. After the tests run, grading
+  pauses and the TA scores two contrasting submissions by hand (per-item points, optional notes and comment;
+  “Pick another”, or skip). Those examples, with their anonymized code and test results, go into the cached shared
+  part of the prompt as few-shot calibration; the hand-graded submissions keep the TA's scores as final.
+- **Class insights panel**: after grading, the most common mistake groups with % of students and a one-line summary
+  (“60% missed the zero case; …”), ignoring deductions the TA removed.
+- **Similarity flag**: comments/whitespace stripped, strings and identifiers replaced with placeholders, Jaccard on
+  token 5-grams across all of a submission's files; > 0.9 adds a private, neutral note (“Similar to another
+  submission (Student X)”) shown only to the TA with a 🔒 label. Never exported, never in comments, never red-queued.
+  Computed server-side in the per-session grouping step.
+- **Editable student comments with a tone toggle**: brief or encouraging (per session, applies to all suggested
+  comments and the export); edited comments stick, with “reset to suggested”.
+- Mock AI honors assignment rules, so rules can be seen working end to end without API spend.
+
+### Notes
+- On the seed class, honest submissions score up to 0.87 similarity (intro programs are naturally alike), so
+  the 0.9 threshold sits close to normal variation. Programs under 25 tokens are ignored.
+- Rules are applied through the prompt (as specified), not by the validator, so a real model may still need the
+  TA to apply a group change now and then.
 
 ## Phase 3 — Canvas integration
 Not started.

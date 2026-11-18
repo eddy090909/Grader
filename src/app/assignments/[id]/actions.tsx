@@ -3,6 +3,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui";
+import type { AssignmentRule } from "@/lib/types";
 
 export function StartGradingButton({ assignmentId, title, hasTests }: { assignmentId: string; title: string; hasTests: boolean }) {
   const router = useRouter();
@@ -43,4 +44,28 @@ export function DeleteAssignmentButton({ id }: { id: string }) {
     else router.push("/");
   }
   return <Button variant="danger" onClick={del}>Delete</Button>;
+}
+
+export function RulesList({ assignmentId, rules: initial, canRemove }: { assignmentId: string; rules: AssignmentRule[]; canRemove: boolean[] }) {
+  const [rules, setRules] = useState(initial);
+  async function remove(id: string) {
+    const res = await fetch(`/api/assignments/${assignmentId}/rules?ruleId=${encodeURIComponent(id)}`, { method: "DELETE" });
+    const json = await res.json();
+    if (!res.ok) return alert(json.error);
+    setRules(json.rules);
+  }
+  return (
+    <ul className="space-y-1 text-sm text-slate-700" data-testid="rules">
+      {rules.map((r) => (
+        <li key={r.id} className="flex items-center justify-between gap-2">
+          <span>
+            “{r.match}”: {r.action === "never deduct" ? "never deduct" : `deduct ${r.points} pt`}
+          </span>
+          {canRemove[initial.findIndex((x) => x.id === r.id)] && (
+            <button onClick={() => remove(r.id)} className="text-xs text-slate-400 hover:text-red-600">remove</button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
 }

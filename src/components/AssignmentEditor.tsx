@@ -114,13 +114,13 @@ export default function AssignmentEditor({ initial, canEdit }: { initial?: Assig
       entry_filename: entry.trim() || null,
       tests,
       rubric_items: items.map((r) => ({ ...r, points: Number(r.points) || 0, linked_test_ids: r.linked_test_ids.filter((id) => tests.some((t) => t.id === id)) })),
-      rules: initial?.rules ?? [],
       updated_at: new Date().toISOString(),
     };
+    // Rules are added from the review screen by any TA; never overwrite them from here.
     const res =
       initial && !asCopy
         ? await sb.from("assignments").update(row).eq("id", initial.id).select("id").single()
-        : await sb.from("assignments").insert({ ...row, created_by: u.user!.id }).select("id").single();
+        : await sb.from("assignments").insert({ ...row, rules: asCopy ? (initial?.rules ?? []) : [], created_by: u.user!.id }).select("id").single();
     setBusy(null);
     if (res.error || !res.data) return setError(res.error?.message ?? "Couldn't save.");
     router.push(`/assignments/${res.data.id}`);

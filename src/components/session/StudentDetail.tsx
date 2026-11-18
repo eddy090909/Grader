@@ -1,6 +1,7 @@
 "use client";
 import { forwardRef, useMemo, useState } from "react";
 import { effectivePoints } from "@/lib/grading/scoring";
+import type { Tone } from "@/lib/grading/comments";
 import type { Assignment, Deduction } from "@/lib/types";
 import { Badge, Button, Spinner, inputClass } from "../ui";
 import { finalScore, setDeduction, studentComment, suggestion, updateGrade } from "./gradeOps";
@@ -62,9 +63,12 @@ const StudentDetail = forwardRef<
     regrading: boolean;
     error?: string;
     onRetry: () => void;
-    onOverride?: (d: Deduction, kind: "points" | "removed") => void;
+    onOverride?: (d: Deduction, change: { points?: number; removed?: boolean }) => void;
+    nameForLabel?: (label: string) => string | undefined;
+    tone?: Tone;
+    onToneChange?: (t: Tone) => void;
   }
->(function StudentDetail({ row, assignment, patchRow, onApprove, onRegrade, regrading, error, onRetry, onOverride }, scoreRef) {
+>(function StudentDetail({ row, assignment, patchRow, onApprove, onRegrade, regrading, error, onRetry, onOverride, nameForLabel, tone = "encouraging", onToneChange }, scoreRef) {
   const g = row.grade;
   const rubric = assignment.rubric_items;
   const files = Object.keys(row.files);
@@ -145,8 +149,10 @@ const StudentDetail = forwardRef<
           <div className="space-y-1">
             {g.flags.map((f, i) => (
               <p key={i} className={`rounded px-2 py-1 text-xs ${f.type === "similar" ? "bg-slate-200 text-slate-700" : "bg-amber-50 text-amber-800"}`}>
-                {f.type === "similar" ? "🔒 Private note: " : "⚠ "}
-                {f.message}
+                {f.type === "similar" ? "🔒 Private note (only you see this): " : "⚠ "}
+                {f.type === "similar"
+                  ? f.message.replace(/\((Student \d+)\)/, (m, l) => (nameForLabel?.(l) ? `(${l} — ${nameForLabel(l)})` : m))
+                  : f.message}
               </p>
             ))}
           </div>
@@ -185,9 +191,10 @@ const StudentDetail = forwardRef<
                           min={0}
                           className="w-14 rounded border border-slate-300 px-1 py-0.5 text-right"
                           value={d.override_points ?? d.points}
-                          onChange={(e) => {
-                            changeDeduction(d, { override_points: Number(e.target.value) });
-                            onOverride?.(d, "points");
+                          onChange={(e) => changeDeduction(d, { override_points: e.target.value === "" ? null : Number(e.target.value) })}
+                          onBlur={(e) => {
+                            const v = Number(e.target.value);
+                            if (e.target.value !== "" && v !== d.points) onOverride?.(d, { points: v });
                           }}
                           aria-label="Deduction points"
                         />
@@ -201,7 +208,7 @@ const StudentDetail = forwardRef<
                         className="text-xs text-slate-500 hover:text-slate-900"
                         onClick={() => {
                           changeDeduction(d, { removed: !d.removed });
-                          if (!d.removed) onOverride?.(d, "removed");
+                          if (!d.removed) onOverride?.(d, { removed: true });
                         }}
                       >
                         {d.removed ? "restore" : "remove"}
@@ -248,16 +255,36 @@ const StudentDetail = forwardRef<
               onBlur={(e) => e.target.value !== (g?.ta_comment ?? "") && upd({ ta_comment: e.target.value })}
             />
           </label>
-          <label className="block text-sm sm:col-span-2">
-            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Comment for student</span>
+          <div className="block text-sm sm:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Comment for student</span>
+              <span className="flex items-center gap-2 text-xs">
+                {g?.student_comment != null && (
+                  <button className="text-indigo-600 hover:underline" onClick={() => upd({ student_comment: null })}>reset to suggested</button>
+                )}
+                <span className="inline-flex overflow-hidden rounded border border-slate-300" role="group" aria-label="Comment tone">
+                  {(["encouraging", "brief"] as const).map((t) => (
+                    <button
+                      key={t}
+                      onClick={() => onToneChange?.(t)}
+                      className={`px-2 py-0.5 ${tone === t ? "bg-indigo-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}
+                      title="Tone of suggested comments for the whole class"
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </span>
+              </span>
+            </div>
             <textarea
-              key={`sc-${row.id}-${g?.student_comment === null ? studentComment(g) : "edited"}`}
+              key={`sc-${row.id}-${g?.student_comment === null ? studentComment(g, tone) : "edited"}`}
               className={`${inputClass} mt-1 min-h-20`}
-              defaultValue={studentComment(g)}
-              onBlur={(e) => e.target.value !== studentComment(g) && upd({ student_comment: e.target.value })}
+              defaultValue={studentComment(g, tone)}
+              onBlur={(e) => e.target.value !== studentComment(g, tone) && upd({ student_comment: e.target.value })}
               data-testid="student-comment"
+              aria-label="Comment for student"
             />
-          </label>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

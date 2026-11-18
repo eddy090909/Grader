@@ -113,10 +113,68 @@ test("admin sees usage and can edit a cap", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Admin" })).toBeVisible();
   await expect(page.getByText("Escalation rate")).toBeVisible();
   const cap = page.getByLabel("Cap for admin@example.org");
-  await cap.fill("350");
+  const value = String(300 + Math.floor(Math.random() * 600));
+  await cap.fill(value);
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
   await page.reload();
-  await expect(page.getByLabel("Cap for admin@example.org")).toHaveValue("350");
+  await expect(page.getByLabel("Cap for admin@example.org")).toHaveValue(value);
   await expect(page.getByText("Positive / negative / zero, repeat 10 times").first()).toBeVisible();
+});
+
+test("phase 2: calibration, insights, private similarity note, rules from overrides, comment tone", async ({ page }) => {
+  await signIn(page, `ta2-${Date.now()}@example.org`);
+  await page.goto("/assignments/00000000-0000-4000-8000-000000000001");
+  await page.getByRole("button", { name: "Grade a class →" }).click();
+  await page.getByTestId("zip-input").setInputFiles(SEED_ZIP);
+  await expect(page.getByTestId("group-row")).toHaveCount(8);
+  await page.getByTestId("calibrate-toggle").check();
+  await page.getByTestId("run-grade-all").click();
+
+  // Grade 2 yourself first.
+  await expect(page.getByTestId("calibration")).toBeVisible({ timeout: 120_000 });
+  await shot(page, "4-calibration");
+  await page.getByTestId("save-calibration").click();
+  await expect(page.getByTestId("class-cost")).toBeVisible({ timeout: 120_000 });
+
+  // Class insights.
+  await expect(page.getByTestId("insights")).toContainText("missed the zero case");
+  await shot(page, "5-insights");
+
+  // Private, neutral similarity note on the near-copy.
+  await page.getByRole("button", { name: /^Students/ }).click();
+  await page.getByTestId("student-row").filter({ hasText: "wilsonsam" }).click();
+  await expect(page.getByTestId("student-detail")).toContainText("Similar to another submission");
+  await expect(page.getByTestId("student-detail")).toContainText("doejane");
+
+  // Override → "Apply to all similar?" → save as a rule.
+  await page.getByTestId("student-row").filter({ hasText: "kimsoo" }).click();
+  await page.getByTestId("student-detail").getByRole("button", { name: "remove" }).first().click();
+  await expect(page.getByTestId("rule-offer")).toBeVisible();
+  await expect(page.getByTestId("rule-offer")).toContainText("never deduct");
+  await shot(page, "6-rule-offer");
+  await page.getByTestId("save-rule").click();
+  await expect(page.getByTestId("rule-offer")).toContainText("Rule saved");
+  await page.getByRole("button", { name: "Close" }).click();
+
+  // Tone toggle changes suggested comments.
+  await page.getByTestId("student-row").filter({ hasText: "smithjohn" }).click();
+  await expect(page.getByTestId("student-comment")).toHaveValue(/Good start/);
+  await page.getByRole("group", { name: "Comment tone" }).getByRole("button", { name: "brief" }).click();
+  await expect(page.getByTestId("student-comment")).not.toHaveValue(/Good start/);
+
+  // Export: the similarity note never leaves the app.
+  await page.getByTestId("go-export").click();
+  await page.getByRole("button", { name: "Export anyway" }).click();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("export-simple").click()]);
+  const csv = readFileSync((await download.path())!, "utf8");
+  expect(csv).not.toMatch(/similar/i);
+  expect(csv).not.toContain("Good start"); // brief tone
+
+  // The rule is on the shared assignment; remove it so the seed stays clean for the next run.
+  await page.goto("/assignments/00000000-0000-4000-8000-000000000001");
+  const rules = page.getByTestId("rules");
+  await expect(rules).toContainText("never deduct");
+  await rules.getByRole("button", { name: "remove" }).first().click();
+  await expect(rules).not.toContainText("never deduct");
 });

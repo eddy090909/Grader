@@ -111,6 +111,20 @@ export async function gradeSubmission(req: GradeRequest): Promise<AiCallResult<u
     });
   }
 
+  // Honor assignment rules like the real prompt asks the model to.
+  const rules = req.assignment.rules ?? [];
+  const ruleFor = (tag: string) =>
+    rules.find((r) => {
+      const m = normalizeTag(r.match);
+      return m && (m.includes(tag) || tag.includes(m) || LABELS[tag]?.toLowerCase() === r.match.toLowerCase());
+    });
+  for (let i = deductions.length - 1; i >= 0; i--) {
+    const d = deductions[i] as { issue_tag: string; points: number };
+    const rule = ruleFor(d.issue_tag);
+    if (rule?.action === "never deduct") deductions.splice(i, 1);
+    else if (rule?.points !== undefined) d.points = rule.points;
+  }
+
   const allPass = req.results.every((r) => r.passed);
   const confidence = req.escalated ? 0.82 : anyCrash ? 0.55 : allPass ? 0.92 : 0.78;
   const items = rubric.filter(inScope).map((r) => ({

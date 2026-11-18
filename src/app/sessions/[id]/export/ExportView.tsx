@@ -42,9 +42,9 @@ export default function ExportView({ sessionId, assignment }: { sessionId: strin
         canvas_user_id: r.canvas_user_id,
         final_score: r.grade?.status === "done" ? finalScore(assignment.rubric_items, r.grade) : null,
         ta_comment: r.grade?.ta_comment ?? "",
-        student_comment: r.grade ? studentComment(r.grade) : "",
+        student_comment: r.grade ? studentComment(r.grade, session?.comment_tone ?? "encouraging") : "",
       })),
-    [rows, assignment.rubric_items],
+    [rows, assignment.rubric_items, session?.comment_tone],
   );
   const allowed = unapproved.length === 0 || confirmed;
 

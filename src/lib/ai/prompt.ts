@@ -88,12 +88,15 @@ export function buildAssignmentContext(
         .join("\n")
     : "(none)";
   const calib = calibration?.length
-    ? `\n\n# Calibration: how this TA graded examples by hand\n${calibration
+    ? `\n\n# Calibration: submissions this TA graded by hand
+Match this TA's strictness and partial-credit judgment when grading other submissions.
+${calibration
         .map(
           (c) =>
-            `${c.anon_label}: ${c.items.map((i) => `${i.rubric_item_id}=${i.points_awarded}${i.note ? ` (${i.note})` : ""}`).join(", ")}${c.comment ? `. Comment: ${c.comment}` : ""}`,
+            `\n## ${c.anon_label} (graded by the TA)${c.code ? `\n${c.code}` : ""}${c.results ? `\nTest results: ${c.results}` : ""}
+TA's points: ${c.items.map((i) => `${i.rubric_item_id}=${i.points_awarded}${i.note ? ` ("${i.note}")` : ""}`).join(", ")}${c.comment ? `\nTA's comment: ${c.comment}` : ""}`,
         )
-        .join("\n")}\nMatch this TA's strictness.`
+        .join("\n")}`
     : "";
   return `# Assignment: ${a.title}
 

@@ -5,7 +5,8 @@ import { config } from "@/lib/config";
 import { fallbackGroups } from "@/lib/grading/groups";
 import { newId } from "@/lib/grading/validate";
 import { createAdminClient } from "@/lib/supabase/server";
-import type { Assignment, MistakeGroup } from "@/lib/types";
+import { findSimilarPairs } from "@/lib/similarity";
+import type { Assignment, Flag, MistakeGroup } from "@/lib/types";
 
 export const maxDuration = 30;
 
@@ -17,7 +18,10 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
   const { data: session } = await user.supabase.from("grading_sessions").select("*").eq("id", id).maybeSingle();
   if (!session) return NextResponse.json({ error: "Session not found." }, { status: 404 });
   const { data: assignment } = await user.supabase.from("assignments").select("*").eq("id", session.assignment_id).maybeSingle<Assignment>();
-  const { data: subs } = await user.supabase.from("submissions").select("id, grades(issue_tags)").eq("session_id", id);
+  const { data: subs } = await user.supabase
+    .from("submissions")
+    .select("id, anon_label, files, grades(id, issue_tags, flags)")
+    .eq("session_id", id);
 
   const counts = new Map<string, number>();
   for (const s of subs ?? []) {
@@ -46,7 +50,23 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
     if (!groups.length) groups = fallbackGroups(tags.map((t) => t.tag));
   }
 
-  await createAdminClient()
+  const admin = createAdminClient();
+
+  // Private, neutral similarity note (TA-only; never exported or sent to students).
+  const pairs = findSimilarPairs((subs ?? []).map((s) => ({ id: s.id, anon_label: s.anon_label, files: s.files as Record<string, string> })));
+  await Promise.all(
+    (subs ?? []).map(async (s) => {
+      const g = Array.isArray(s.grades) ? s.grades[0] : s.grades;
+      if (!g) return;
+      const flags = ((g.flags as Flag[]) ?? []).filter((f) => f.type !== "similar");
+      const p = pairs.get(s.id);
+      if (p) flags.push({ type: "similar", private: true, message: `Similar to another submission (${p.otherLabel}).` });
+      const before = JSON.stringify(g.flags ?? []);
+      if (JSON.stringify(flags) !== before) await admin.from("grades").update({ flags }).eq("id", g.id);
+    }),
+  );
+
+  await admin
     .from("grading_sessions")
     .update({ mistake_groups: groups, session_cost_usd: Number(session.session_cost_usd ?? 0) + cost, status: session.status === "grading" ? "reviewing" : session.status })
     .eq("id", id);

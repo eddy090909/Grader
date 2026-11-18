@@ -175,11 +175,18 @@ export interface GradingSession {
   status: "uploading" | "grading" | "reviewing" | "exported" | "purged";
   entry_choice: string | null;
   mistake_groups: MistakeGroup[] | null;
-  calibration: CalibrationExample[] | null;
+  calibration: SessionCalibration | null;
+  comment_tone: "encouraging" | "brief";
   session_cost_usd: number;
   created_at: string;
   expires_at: string;
   purged_at: string | null;
+}
+
+/** Phase 2: "Grade 2 yourself first". `requested` pauses AI grading until two examples are saved. */
+export interface SessionCalibration {
+  requested: boolean;
+  examples: CalibrationExample[];
 }
 
 /** Phase 2: a submission the TA graded by hand before AI grading ran. */
@@ -188,6 +195,9 @@ export interface CalibrationExample {
   anon_label: string;
   items: { rubric_item_id: string; points_awarded: number; note?: string }[];
   comment?: string;
+  /** filled in on the server when building the prompt (scrubbed, numbered code + test summary) */
+  code?: string;
+  results?: string;
 }
 
 /** Raw shape the model must return through the submit_grade tool. */

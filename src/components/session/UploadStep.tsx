@@ -27,6 +27,7 @@ export default function UploadStep({
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [entryChoice, setEntryChoice] = useState<string>("");
+  const [calibrate, setCalibrate] = useState(false);
 
   async function handleFile(file: File) {
     setError(null);
@@ -111,7 +112,14 @@ export default function UploadStep({
         return;
       }
     }
-    await sb.from("grading_sessions").update({ status: "grading", entry_choice: entryChoice || null }).eq("id", sessionId);
+    await sb
+      .from("grading_sessions")
+      .update({
+        status: "grading",
+        entry_choice: entryChoice || null,
+        calibration: calibrate && rows.length > 2 ? { requested: true, examples: [] } : null,
+      })
+      .eq("id", sessionId);
     onDone();
   }
 
@@ -214,6 +222,15 @@ export default function UploadStep({
               </div>
             ))}
           </Card>
+          <label className="flex items-start gap-2 rounded-md border border-slate-200 bg-white p-3 text-sm">
+            <input type="checkbox" className="mt-0.5" checked={calibrate} onChange={(e) => setCalibrate(e.target.checked)} data-testid="calibrate-toggle" />
+            <span>
+              <b>Grade 2 yourself first</b> <span className="text-slate-500">(optional)</span>
+              <span className="block text-slate-500">
+                After the tests run, you score two submissions by hand; the AI uses them as examples of how strict you are.
+              </span>
+            </span>
+          </label>
           {ignored.length > 0 && (
             <p className="text-sm text-slate-500">
               Ignored {ignored.length} non-Python file{ignored.length > 1 ? "s" : ""}: {ignored.join(", ")}
