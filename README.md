@@ -3,7 +3,7 @@
 Grade intro-Python assignments for NEON: upload the Canvas submissions zip, the app runs every submission in a
 browser sandbox (Pyodide), AI grades against the rubric with evidence, and the TA reviews and approves in batches.
 
-**Tests decide correctness, the AI explains and handles judgment calls, the TA always has the final say.**
+**Tests decide correctness, the AI explains and handles judgment calls, the TA inputs the final grade.**
 Nothing is ever published to students automatically.
 
 ## Stack
