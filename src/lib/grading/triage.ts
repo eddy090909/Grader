@@ -35,7 +35,10 @@ export function rowReason(
 
   if (!parts.length) {
     const minor = grade.deductions.filter((d) => d.severity === "minor" && !d.removed).length;
+    const failed = results.filter((r) => !r.passed).length;
     if (grade.confidence !== null && grade.confidence < 0.6) parts.push("AI wasn't sure — check it");
+    // e.g. the TA removed the deduction for a failing test: don't claim everything passes
+    else if (failed) parts.push(`${failed} test${failed > 1 ? "s" : ""} failed · no points taken off`);
     else parts.push(minor ? `All tests pass · ${minor} style note${minor > 1 ? "s" : ""}` : "All tests pass");
   }
   const extra = parts.length > 2 ? ` +${parts.length - 2} more` : "";

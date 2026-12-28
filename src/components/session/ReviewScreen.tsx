@@ -7,7 +7,7 @@ import { Badge, Banner, Button, Card, Spinner } from "../ui";
 import MistakeGroups from "./MistakeGroups";
 import RuleOffer, { type RuleOfferState } from "./RuleOffer";
 import StudentDetail from "./StudentDetail";
-import { finalScore, saveGrade, suggestion } from "./gradeOps";
+import { approvalDrift, finalScore, retryFailedSaves, saveGrade, suggestion } from "./gradeOps";
 import SaveIndicator from "./SaveIndicator";
 import { rowReason, urgencyRank } from "@/lib/grading/triage";
 import type { useGradingDriver } from "./useGradingDriver";
@@ -60,6 +60,7 @@ export default function ReviewScreen({
   const [order, setOrder] = useState<"urgent" | "label">("urgent");
   const [regrading, setRegrading] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [showKeys, setShowKeys] = useState(false);
   const scoreRef = useRef<HTMLInputElement>(null);
   const [ruleOffer, setRuleOffer] = useState<(RuleOfferState & { sourceRowId?: string }) | null>(null);
   const nameForLabel = useCallback((label: string) => rows.find((r) => r.anon_label === label)?.student_name, [rows]);
@@ -92,16 +93,22 @@ export default function ReviewScreen({
     if (!ruleOffer?.tag) return;
     const { tag, change, sourceRowId } = ruleOffer;
     const updates: { id: string; deductions: Deduction[] }[] = [];
+    const drifted: string[] = [];
     for (const r of rows) {
       if (r.id === sourceRowId || !r.grade) continue;
       if (!r.grade.deductions.some((x) => x.issue_tag === tag)) continue;
       const deductions = r.grade.deductions.map((x) =>
         x.issue_tag === tag ? { ...x, ...(change.removed ? { removed: true } : { override_points: change.points, removed: false }) } : x,
       );
+      if (approvalDrift(rubric, r.grade, deductions)) drifted.push(r.student_name ?? r.anon_label);
       await saveGrade(r.grade.id, { deductions });
       updates.push({ id: r.id, deductions });
     }
     patchRows(updates);
+    // Approved scores don't follow deduction changes; say which ones are now out of step.
+    if (drifted.length) {
+      return `${drifted.length} of them ${drifted.length === 1 ? "was" : "were"} already approved and kept the old score: ${drifted.join(", ")}. Open ${drifted.length === 1 ? "it" : "them"} to update.`;
+    }
   }
   const rubric = assignment.rubric_items;
 
@@ -173,7 +180,7 @@ export default function ReviewScreen({
     }
   }
 
-  // Keyboard shortcuts: j/k move, a approve, e edit score, Enter toggle.
+  // Keyboard shortcuts: see SHORTCUTS (shown with ?).
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const t = e.target as HTMLElement;
@@ -182,6 +189,24 @@ export default function ReviewScreen({
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "?") {
+        e.preventDefault();
+        setShowKeys((x) => !x);
+        return;
+      }
+      if (e.key === "Escape") {
+        if (showKeys) setShowKeys(false);
+        else if (expanded) setExpanded(null);
+        return;
+      }
+      if (e.key === "r") {
+        // retry: the selected student's failed grading, and any edits that didn't save
+        e.preventDefault();
+        retryFailedSaves();
+        const row = rows.find((x) => x.id === selected);
+        if (row && !driver.busyIds.has(row.id) && (driver.errors[row.id] || row.grade?.status === "error")) driver.retry(row.id);
+        return;
+      }
       const idx = visible.findIndex((r) => r.id === selected);
       if (e.key === "j" || e.key === "k") {
         e.preventDefault();
@@ -208,7 +233,7 @@ export default function ReviewScreen({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [visible, selected, expanded, view, rows, approve]);
+  }, [visible, selected, expanded, view, rows, approve, showKeys, driver]);
 
   function patchRows(updates: { id: string; deductions: Deduction[] }[]) {
     setRows((rs) => rs.map((r) => {
@@ -219,6 +244,7 @@ export default function ReviewScreen({
 
   return (
     <div className="space-y-4">
+      {showKeys && <ShortcutsOverlay onClose={() => setShowKeys(false)} />}
       {ruleOffer && (
         <RuleOffer
           key={`${ruleOffer.label}-${JSON.stringify(ruleOffer.change)}`}
@@ -305,9 +331,13 @@ export default function ReviewScreen({
             {v === "groups" ? "Mistake groups" : `Students (${rows.length})`}
           </button>
         ))}
-        <span className="ml-auto hidden text-xs text-slate-400 sm:inline">
-          <kbd>j</kbd>/<kbd>k</kbd> move · <kbd>a</kbd> approve · <kbd>e</kbd> edit score · <kbd>Enter</kbd> open
-        </span>
+        <button
+          className="ml-auto hidden text-xs text-slate-400 hover:text-slate-700 sm:inline"
+          onClick={() => setShowKeys(true)}
+          data-testid="shortcuts-hint"
+        >
+          <kbd>j</kbd>/<kbd>k</kbd> move · <kbd>a</kbd> approve · <kbd>?</kbd> all shortcuts
+        </button>
       </div>
 
       {view === "groups" ? (
@@ -419,6 +449,44 @@ export default function ReviewScreen({
           {!visible.length && <p className="p-6 text-center text-sm text-slate-500">Nobody here.</p>}
         </Card>
       )}
+    </div>
+  );
+}
+
+const SHORTCUTS: [string, string][] = [
+  ["j / k", "Next / previous student"],
+  ["Enter", "Open or close the selected student"],
+  ["a", "Approve and go to the next student"],
+  ["e", "Edit the score"],
+  ["r", "Retry: failed grading for this student, and unsaved changes"],
+  ["Esc", "Leave a text field · close the student"],
+  ["?", "Show or hide this list"],
+];
+
+function ShortcutsOverlay({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/30 p-4" onClick={onClose} data-testid="shortcuts-overlay">
+      <div
+        className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-4 shadow-xl"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Keyboard shortcuts"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="text-sm font-semibold">Keyboard shortcuts</h3>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-700" aria-label="Close">✕</button>
+        </div>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+          {SHORTCUTS.map(([k, label]) => (
+            <div key={k} className="contents">
+              <dt className="text-right">{k.split(" / ").map((x, i) => <span key={x}>{i > 0 && " / "}<kbd>{x}</kbd></span>)}</dt>
+              <dd className="text-slate-600">{label}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-3 text-xs text-slate-400">Shortcuts pause while you type in a field.</p>
+      </div>
     </div>
   );
 }

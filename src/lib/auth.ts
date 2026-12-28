@@ -90,3 +90,23 @@ export async function recordUsage(
     p_cost: delta.cost ?? 0,
   });
 }
+
+/**
+ * Reserve this submission's slot in the monthly cap before an AI call (atomic, idempotent per
+ * submission). Returns false when the cap is reached. Exact under parallel grading.
+ */
+export async function reserveUsageSlot(taId: string, submissionId: string, cap: number): Promise<boolean> {
+  const { data, error } = await createAdminClient().rpc("reserve_usage_slot", {
+    p_ta: taId,
+    p_month: monthKey(),
+    p_submission: submissionId,
+    p_cap: cap,
+  });
+  if (error) throw new Error(`Couldn't check the monthly limit: ${error.message}`);
+  return data === true;
+}
+
+/** Undo a reservation when the AI call failed outright (no output), so outages don't use up the month. */
+export async function releaseUsageSlot(taId: string, submissionId: string) {
+  await createAdminClient().rpc("release_usage_slot", { p_ta: taId, p_month: monthKey(), p_submission: submissionId });
+}

@@ -124,3 +124,21 @@ export async function updateGrade(row: Row, patch: GradePatch, patchRow: (id: st
 export function setDeduction(deductions: Deduction[], id: string, patch: Partial<Deduction>): Deduction[] {
   return deductions.map((d) => (d.id === id ? { ...d, ...patch } : d));
 }
+
+/**
+ * When a deduction changes on a grade that is already approved, the approved score stays as it was.
+ * Returns both numbers if the change moves the suggested score, so the UI can warn; otherwise null.
+ */
+export function approvalDrift(
+  rubric: RubricItem[],
+  g: Grade | null,
+  newDeductions: Deduction[],
+): { approvedScore: number | null; newSuggestion: number } | null {
+  if (!g?.approved || g.status !== "done") return null;
+  const before = suggestion(rubric, g);
+  const after = suggestedScore(rubric, newDeductions, unscoredItems(g));
+  if (after === before) return null;
+  const approvedScore = g.final_score ?? before;
+  if (approvedScore === after) return null;
+  return { approvedScore, newSuggestion: after };
+}

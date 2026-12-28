@@ -19,21 +19,23 @@ export default function RuleOffer({
 }: {
   offer: RuleOfferState;
   assignmentId: string;
-  onApplyAll?: () => Promise<void>;
+  onApplyAll?: () => Promise<string | void>;
   onClose: () => void;
 }) {
   const [match, setMatch] = useState(offer.label);
   const [busy, setBusy] = useState<string | null>(null);
   const [done, setDone] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const action = offer.change.removed ? "never deduct" : `deduct ${offer.change.points} point${offer.change.points === 1 ? "" : "s"}`;
 
   async function applyAll() {
     if (!onApplyAll) return;
     setBusy("apply");
-    await onApplyAll();
+    const note = await onApplyAll();
     setBusy(null);
     setDone((d) => [...d, `Applied to ${offer.similarCount} more`]);
+    if (note) setWarning(note);
   }
 
   async function saveRule() {
@@ -82,6 +84,7 @@ export default function RuleOffer({
       {done.map((d) => (
         <p key={d} className="mt-2 text-xs text-emerald-700">✓ {d}</p>
       ))}
+      {warning && <p className="mt-2 text-xs text-amber-800" data-testid="rule-offer-drift">⚠ {warning}</p>}
       {error && <p className="mt-2 text-xs text-red-700">{error}</p>}
     </div>
   );

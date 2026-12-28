@@ -5,7 +5,7 @@ import type { Tone } from "@/lib/grading/comments";
 import { describeFailure } from "@/lib/grading/testReasons";
 import type { Assignment, Deduction } from "@/lib/types";
 import { Badge, Button, Spinner, inputClass } from "../ui";
-import { finalScore, setDeduction, studentComment, suggestion, updateGrade } from "./gradeOps";
+import { approvalDrift, finalScore, setDeduction, studentComment, suggestion, updateGrade } from "./gradeOps";
 import type { Row } from "./useSessionData";
 
 /** Parse "main.py:12", "12", "L12-14" into {file, lines} */
@@ -115,8 +115,15 @@ const StudentDetail = forwardRef<
   const max = g?.max_score ?? rubric.reduce((s, r) => s + r.points, 0);
 
   const upd = (patch: Parameters<typeof updateGrade>[1]) => updateGrade(row, patch, patchRow);
+  // Warn when an approved grade's deductions change: the approved score doesn't follow automatically.
+  const [driftState, setDrift] = useState<{ rowId: string; approvedScore: number | null; newSuggestion: number } | null>(null);
+  const drift = driftState?.rowId === row.id && g?.approved ? driftState : null;
   const changeDeduction = (d: Deduction, patch: Partial<Deduction>) => {
-    upd({ deductions: setDeduction(g!.deductions, d.id, patch) });
+    const deductions = setDeduction(g!.deductions, d.id, patch);
+    const moved = approvalDrift(rubric, g, deductions);
+    if (moved) setDrift({ rowId: row.id, ...moved });
+    else if (drift) setDrift(null);
+    upd({ deductions });
   };
 
   return (
@@ -247,6 +254,22 @@ const StudentDetail = forwardRef<
             })}
           </ul>
         </div>
+
+        {drift && (
+          <div className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status" data-testid="approval-drift">
+            <p>
+              <b>⚠ Already approved at {drift.approvedScore ?? "—"}/{max}.</b> With this change the suggested score is{" "}
+              <b>{drift.newSuggestion}</b>, but the approved score hasn&apos;t changed.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" variant="primary" onClick={() => { upd({ final_score: drift.newSuggestion, approved_at: new Date().toISOString() }); setDrift(null); }} data-testid="drift-use-new">
+                Approve {drift.newSuggestion} instead
+              </Button>
+              <Button size="sm" onClick={() => { upd({ approved: false, approved_at: null }); setDrift(null); }}>Unapprove to review</Button>
+              <Button size="sm" variant="ghost" onClick={() => setDrift(null)}>Keep {drift.approvedScore ?? "—"}</Button>
+            </div>
+          </div>
+        )}
 
         <div className="grid gap-3 rounded border border-slate-200 bg-white p-3 sm:grid-cols-2">
           <label className="block text-sm">

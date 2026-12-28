@@ -141,5 +141,22 @@ Architecture and core logic unchanged. 76 unit tests and all 4 Playwright tests 
 - **Dev preview mode** (`npm run dev:preview`, `NEXT_PUBLIC_DEV_PREVIEW=1`): proxies the browser's Supabase calls
   through the app at `/sb`, fixed auth cookie name, password sign-in for a local test account. Off by default.
 
-Suggested, not applied: exact monthly cap under parallel grading (atomic reservation), a warning when an
-approved grade's deductions change, a `?` shortcut overlay.
+## Review round 2 — suggested items applied
+
+82 unit tests and all 4 Playwright tests pass on a production build.
+
+- **Exact monthly cap**: migration `20261228000000_usage_reservation.sql` adds `reserve_usage_slot` /
+  `release_usage_slot`. A submission's slot is reserved atomically (conditional row-locked UPDATE) *before* its
+  AI call, idempotent per submission via `grades.counted_in_usage`; released if the call fails outright.
+  Checked locally: 16 parallel reservations against a cap of 3 counted exactly 3.
+  Behaviour note: a submission now counts once AI work starts and returns output (including one that later falls
+  back to tests-only after invalid AI output); before, only a valid AI result counted.
+- **Approved-grade warning**: changing a deduction on an approved grade so the suggested score moves shows
+  "Already approved at X — suggested is now Y" with Approve Y / Unapprove / Keep X. "Apply to all similar"
+  lists students who were already approved and kept their old score (`approvalDrift` in `gradeOps.ts`).
+- **Shortcuts**: `?` opens a shortcut list, `r` retries the selected student's failed grading and unsaved edits,
+  `Esc` closes the open student.
+- **Row reason fix**: a failing test whose deduction the TA removed reads "1 test failed · no points taken off",
+  not "All tests pass".
+
+Not done: live API evaluation (`npm run eval:models`) needs your Anthropic key.

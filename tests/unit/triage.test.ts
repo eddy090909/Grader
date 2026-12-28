@@ -27,6 +27,11 @@ describe("rowReason", () => {
     expect(rowReason([result("a", false, { timed_out: true }), result("b", false, { timed_out: true })], grade())).toBe("Timed out on 2 tests");
     expect(rowReason([result("a", false, { exception: { type: "ValueError", message: "", line: 5 } })], grade())).toBe("Crashes (ValueError, line 5)");
   });
+  it("doesn't claim all tests pass when the TA removed the deduction for a failing test", () => {
+    expect(rowReason([result("a", false), result("b", true)], grade({ deductions: [ded({ removed: true })] }), groups)).toBe(
+      "1 test failed · no points taken off",
+    );
+  });
   it("ignores removed deductions and summarises clean submissions", () => {
     expect(rowReason([result("a", true)], grade({ deductions: [ded({ removed: true })] }))).toBe("All tests pass");
     expect(rowReason([result("a", true)], grade({ deductions: [ded({ severity: "minor" })] }))).toBe("All tests pass · 1 style note");

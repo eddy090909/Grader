@@ -3,7 +3,7 @@ import "server-only";
 // in a short serverless time limit. Multi-step work (retry after invalid output, escalation)
 // is driven by the client calling again while the response says `status: "continue"`.
 
-import { capFor, recordUsage, usageThisMonth, type SessionUser } from "../auth";
+import { capFor, recordUsage, releaseUsageSlot, reserveUsageSlot, usageThisMonth, type SessionUser } from "../auth";
 import { createAdminClient } from "../supabase/server";
 import { gradeSubmission, type AiCallResult } from "../ai";
 import { lineCounts, scrubName } from "../ai/prompt";
@@ -155,11 +155,20 @@ export async function gradeStep(
   const usage = await usageThisMonth(user.user.id);
   const cap = capFor(user.profile);
   const alreadyCounted = Boolean(grade?.counted_in_usage);
-  const capReached = !alreadyCounted && usage.submissions_graded >= cap;
-  const aiAvailable = config.aiAvailable && !capReached;
+  let capReached = !alreadyCounted && usage.submissions_graded >= cap;
   const unavailableReason = !config.aiAvailable ? "no_key" : "cap";
+  let plan = planGrading({ rubric: assignment.rubric_items, results, aiAvailable: config.aiAvailable && !capReached, unavailableReason });
 
-  const plan = planGrading({ rubric: assignment.rubric_items, results, aiAvailable, unavailableReason });
+  // The read above is only a fast path. Before an AI call, reserve the slot atomically so
+  // parallel requests can't overshoot the cap (see the usage_reservation migration).
+  let reserved = false;
+  if (plan.mode !== "deterministic" && plan.mode !== "tests_only" && !alreadyCounted) {
+    reserved = await reserveUsageSlot(user.user.id, submissionId, cap);
+    if (!reserved) {
+      capReached = true;
+      plan = planGrading({ rubric: assignment.rubric_items, results, aiAvailable: false, unavailableReason: "cap" });
+    }
+  }
 
   // ---- No-AI paths -------------------------------------------------------------------------
   if (plan.mode === "deterministic" || plan.mode === "tests_only") {
@@ -198,7 +207,8 @@ export async function gradeStep(
   });
 
   // Token/cost accounting happens per call, whatever the outcome.
-  const firstCount = !alreadyCounted && call.output !== null;
+  // The submission was counted when its slot was reserved; give it back if the call failed outright.
+  if (reserved && call.output === null) await releaseUsageSlot(user.user.id, submissionId);
   await recordUsage(user.user.id, {
     graded: 0,
     input: call.usage.input_tokens + (call.usage.cache_read_input_tokens ?? 0) + (call.usage.cache_creation_input_tokens ?? 0),
@@ -264,7 +274,6 @@ export async function gradeStep(
     assignment, results, deductions: v.deductions, confidence: v.confidence, flags,
     issueTags: v.issue_tags, mode: escalating ? "escalated" : plan.mode === "style_only" ? "style_only" : "ai", model,
   });
-  if (firstCount) await recordUsage(user.user.id, { graded: 1 });
 
   const historyEntry = { at: new Date().toISOString(), model, stage: escalating ? "escalation" : "default", result: { deductions: v.deductions, confidence: v.confidence, ai_score: record.ai_score, notes: v.notes } };
   const history = [...(grade?.history ?? []), historyEntry];
@@ -279,7 +288,6 @@ export async function gradeStep(
     ...record,
     ...tokenPatch,
     history,
-    counted_in_usage: alreadyCounted || firstCount,
     pending_step: escalateReason ? "escalate" : null,
     // keep the review fresh after a re-grade; a hand-graded calibration example keeps the TA's score
     ...calibrationFinal(loaded.calibration, submissionId),
