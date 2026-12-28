@@ -24,10 +24,12 @@ export function classInsights(
 
 const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 
-/** "60% missed the zero case; 4 students confused = and ==" */
+/** "60% missed the zero case; confused = and == (4 students)" */
 export function insightSentence(insights: Insight[], max = 3): string {
   return insights
     .slice(0, max)
-    .map((i, idx) => (idx === 0 || i.pct >= 25 ? `${i.pct}% ${lowerFirst(i.label)}` : `${i.count} student${i.count > 1 ? "s" : ""}: ${lowerFirst(i.label)}`))
+    .map((i, idx) =>
+      idx === 0 || i.pct >= 25 ? `${i.pct}% ${lowerFirst(i.label)}` : `${lowerFirst(i.label)} (${i.count} student${i.count > 1 ? "s" : ""})`,
+    )
     .join("; ");
 }

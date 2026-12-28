@@ -30,6 +30,7 @@ The sample class is in `seed/canvas-submissions.zip` (assignment “Positive / n
 | --- | --- |
 | `npm run dev` | Dev server with the real Anthropic API (needs `ANTHROPIC_API_KEY`; without it, tests-only mode) |
 | `npm run dev:mock-ai` | Dev server with canned AI responses |
+| `npm run dev:preview` | Mock AI + a password test account (`preview@example.org`) + Supabase proxied through the app, so it can be opened from another device or preview pane. Local stack only; never set `NEXT_PUBLIC_DEV_PREVIEW` in production |
 | `npm test` | Vitest unit tests |
 | `npm run build && npm run test:e2e` | Playwright happy path (mock AI; needs the local Supabase stack) |
 | `npm run eval:models` | Grades the seed submissions with both models and compares them (`MOCK_AI=1` for a dry run) |

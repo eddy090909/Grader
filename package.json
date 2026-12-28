@@ -18,7 +18,8 @@
     "seed:sql": "node scripts/gen-seed-sql.mjs",
     "seed:zip": "node scripts/build-seed-zip.mjs",
     "db:start": "supabase start -x realtime,studio,storage-api,imgproxy,edge-runtime,logflare,vector,supavisor,postgres-meta",
-    "db:reset": "supabase db reset"
+    "db:reset": "supabase db reset",
+    "dev:preview": "node scripts/dev-preview-user.mjs && MOCK_AI=1 NEXT_PUBLIC_DEV_PREVIEW=1 next dev"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.10.0",

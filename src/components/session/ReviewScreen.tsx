@@ -8,14 +8,29 @@ import MistakeGroups from "./MistakeGroups";
 import RuleOffer, { type RuleOfferState } from "./RuleOffer";
 import StudentDetail from "./StudentDetail";
 import { finalScore, saveGrade, suggestion } from "./gradeOps";
+import SaveIndicator from "./SaveIndicator";
+import { rowReason, urgencyRank } from "@/lib/grading/triage";
 import type { useGradingDriver } from "./useGradingDriver";
 import type { Row } from "./useSessionData";
 
-const COLOR: Record<QueueColor, { dot: string; label: string; badge: "green" | "yellow" | "red" }> = {
-  green: { dot: "bg-emerald-500", label: "Looks good", badge: "green" },
-  yellow: { dot: "bg-amber-400", label: "Check", badge: "yellow" },
-  red: { dot: "bg-red-500", label: "Needs you", badge: "red" },
+// Each queue has a label and an icon, not just a color, so it reads without color vision.
+const COLOR: Record<QueueColor, { dot: string; label: string; icon: string; pill: string }> = {
+  green: { dot: "bg-emerald-500", label: "Looks good", icon: "✓", pill: "bg-emerald-50 text-emerald-800 ring-emerald-200" },
+  yellow: { dot: "bg-amber-400", label: "Check", icon: "?", pill: "bg-amber-50 text-amber-900 ring-amber-200" },
+  red: { dot: "bg-red-500", label: "Needs you", icon: "!", pill: "bg-red-50 text-red-800 ring-red-200" },
 };
+
+function QueuePill({ color }: { color: QueueColor }) {
+  const c = COLOR[color];
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${c.pill}`}>
+      <span className={`inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-[9px] font-bold text-white ${c.dot}`} aria-hidden>
+        {c.icon}
+      </span>
+      {c.label}
+    </span>
+  );
+}
 
 export default function ReviewScreen({
   assignment,
@@ -42,6 +57,7 @@ export default function ReviewScreen({
   const [selected, setSelected] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [filter, setFilter] = useState<QueueColor | "all" | "unapproved">("all");
+  const [order, setOrder] = useState<"urgent" | "label">("urgent");
   const [regrading, setRegrading] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const scoreRef = useRef<HTMLInputElement>(null);
@@ -90,13 +106,13 @@ export default function ReviewScreen({
   const rubric = assignment.rubric_items;
 
   const working = driver.phase === "running" || driver.phase === "grading" || driver.phase === "grouping";
-  const visible = useMemo(
-    () =>
-      rows.filter((r) =>
-        filter === "all" ? true : filter === "unapproved" ? !r.grade?.approved : r.grade?.queue_color === filter,
-      ),
-    [rows, filter],
-  );
+  const visible = useMemo(() => {
+    const list = rows.filter((r) =>
+      filter === "all" ? true : filter === "unapproved" ? !r.grade?.approved : r.grade?.queue_color === filter,
+    );
+    // stable sort: needs-you-first keeps the anonymous order within each bucket
+    return order === "urgent" ? [...list].sort((a, b) => urgencyRank(a.grade) - urgencyRank(b.grade)) : list;
+  }, [rows, filter, order]);
   const counts = useMemo(() => {
     const c = { green: 0, yellow: 0, red: 0, approved: 0, graded: 0 };
     rows.forEach((r) => {
@@ -121,14 +137,13 @@ export default function ReviewScreen({
     async (row: Row) => {
       if (!row.grade || row.grade.status !== "done") return;
       const score = finalScore(rubric, row.grade);
+      const max = row.grade.max_score;
+      if (score === null || score < 0 || (max !== null && score > max)) return; // the detail panel explains why
       const patch = { approved: true, approved_at: new Date().toISOString(), final_score: score };
       patchRow(row.id, { grade: { ...row.grade, ...patch } });
-      try {
-        await saveGrade(row.grade.id, patch);
-      } catch (e) {
-        alert((e as Error).message);
-        return;
-      }
+      // Optimistic: move on right away; the save queue keeps writes in order and the indicator
+      // offers Retry if this one fails.
+      void saveGrade(row.grade.id, patch).catch(() => {});
       // open the next unapproved student
       const idx = visible.findIndex((r) => r.id === row.id);
       const next = [...visible.slice(idx + 1), ...visible.slice(0, idx)].find((r) => !r.grade?.approved && r.id !== row.id);
@@ -151,8 +166,8 @@ export default function ReviewScreen({
           patchRow(r.id, { grade: { ...r.grade!, ...patch } });
         }),
       );
-    } catch (e) {
-      alert((e as Error).message);
+    } catch {
+      // shown by the save indicator, with Retry
     } finally {
       setBulkBusy(false);
     }
@@ -244,16 +259,19 @@ export default function ReviewScreen({
       )}
 
       <div className="flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-3 text-sm">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
           {(["green", "yellow", "red"] as const).map((c) => (
-            <button key={c} onClick={() => { setFilter(filter === c ? "all" : c); setView("students"); }} className={`flex items-center gap-1.5 rounded px-2 py-1 ${filter === c ? "bg-slate-200" : "hover:bg-slate-100"}`}>
-              <span className={`h-2.5 w-2.5 rounded-full ${COLOR[c].dot}`} />
+            <button key={c} onClick={() => { setFilter(filter === c ? "all" : c); setView("students"); }} className={`flex items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 ${filter === c ? "bg-slate-200" : "hover:bg-slate-100"}`}>
+              <span className={`inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-[9px] font-bold text-white ${COLOR[c].dot}`} aria-hidden>
+                {COLOR[c].icon}
+              </span>
               {counts[c]} {COLOR[c].label.toLowerCase()}
             </button>
           ))}
-          <span className="text-slate-500">· {counts.approved}/{rows.length} approved</span>
+          <span className="whitespace-nowrap text-slate-500">· {counts.approved}/{rows.length} approved</span>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <SaveIndicator />
           {!working && cost > 0 && (
             <span className="text-sm text-slate-500" data-testid="class-cost">This class cost about {formatUsd(cost)}</span>
           )}
@@ -265,6 +283,15 @@ export default function ReviewScreen({
           </Link>
         </div>
       </div>
+
+      {!working && rows.length > 0 && counts.approved === rows.length && (
+        <Banner tone="success">
+          <span className="flex flex-wrap items-center justify-between gap-2">
+            <span><b>All {rows.length} approved.</b> Export the grades when you&apos;re ready.</span>
+            <Link href={`/sessions/${session.id}/export`} className="font-medium text-emerald-900 underline">Go to export →</Link>
+          </span>
+        </Banner>
+      )}
 
       {extraPanels}
 
@@ -296,18 +323,29 @@ export default function ReviewScreen({
         />
       ) : (
         <Card className="overflow-hidden">
-          <div className="flex gap-2 border-b border-slate-100 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs">
             {(["all", "unapproved"] as const).map((f) => (
               <button key={f} onClick={() => setFilter(f)} className={`rounded px-2 py-0.5 ${filter === f ? "bg-slate-200" : "hover:bg-slate-100"}`}>{f}</button>
             ))}
+            {filter !== "all" && filter !== "unapproved" && (
+              <button onClick={() => setFilter("all")} className="rounded bg-slate-200 px-2 py-0.5">
+                {COLOR[filter].label.toLowerCase()} only ✕
+              </button>
+            )}
+            <label className="ml-auto flex items-center gap-1 text-slate-500">
+              Order
+              <select className="rounded border border-slate-200 px-1 py-0.5" value={order} onChange={(e) => setOrder(e.target.value as "urgent" | "label")} aria-label="Order students">
+                <option value="urgent">needs you first</option>
+                <option value="label">Student 1, 2, 3…</option>
+              </select>
+            </label>
           </div>
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="w-6 px-3 py-2" />
                 <th className="px-3 py-2">Student</th>
-                <th className="px-3 py-2">Tests</th>
-                <th className="px-3 py-2 text-right">Suggested</th>
+                <th className="hidden px-3 py-2 sm:table-cell">Tests</th>
+                <th className="hidden px-3 py-2 text-right sm:table-cell">Suggested</th>
                 <th className="px-3 py-2 text-right">Final</th>
                 <th className="px-3 py-2">Status</th>
               </tr>
@@ -327,14 +365,15 @@ export default function ReviewScreen({
                       data-testid="student-row"
                     >
                       <td className="px-3 py-2">
-                        <span className={`inline-block h-2.5 w-2.5 rounded-full ${g?.queue_color ? COLOR[g.queue_color].dot : "bg-slate-200"}`} title={g?.queue_color ? COLOR[g.queue_color].label : "Not graded"} />
+                        <div className="font-medium">
+                          {r.student_name}
+                          <span className="ml-1.5 text-xs font-normal text-slate-400">{r.anon_label}</span>
+                          {r.is_late && <span className="ml-1.5 rounded bg-orange-100 px-1 text-[10px] font-semibold text-orange-700">LATE</span>}
+                        </div>
+                        <div className="text-xs text-slate-500" data-testid="row-reason">{rowReason(r.results, g, session.mistake_groups ?? [])}</div>
                       </td>
-                      <td className="px-3 py-2">
-                        <div className="font-medium">{r.student_name}</div>
-                        <div className="text-xs text-slate-400">{r.anon_label}{r.is_late && <span className="ml-1.5 text-orange-600">LATE</span>}</div>
-                      </td>
-                      <td className="px-3 py-2 text-slate-600">{r.results.length ? `${passed}/${r.results.length}` : "—"}</td>
-                      <td className="px-3 py-2 text-right text-slate-600">{suggestion(rubric, g) ?? "—"}</td>
+                      <td className="hidden px-3 py-2 text-slate-600 sm:table-cell">{r.results.length ? `${passed}/${r.results.length}` : "—"}</td>
+                      <td className="hidden px-3 py-2 text-right text-slate-600 sm:table-cell">{suggestion(rubric, g) ?? "—"}</td>
                       <td className="px-3 py-2 text-right font-medium">{g?.status === "done" ? `${finalScore(rubric, g)} / ${g.max_score}` : "—"}</td>
                       <td className="px-3 py-2">
                         {busy ? <Spinner className="text-slate-400" /> : err ? (
@@ -342,12 +381,18 @@ export default function ReviewScreen({
                             <Badge color="red">error</Badge>
                             <Button size="sm" onClick={(e) => { e.stopPropagation(); driver.retry(r.id); }}>Retry</Button>
                           </span>
-                        ) : g?.approved ? <Badge color="green">approved</Badge> : g?.status === "done" ? <Badge>suggestion</Badge> : <span className="text-xs text-slate-400">waiting</span>}
+                        ) : g?.approved ? (
+                          <Badge color="green">✓ approved</Badge>
+                        ) : g?.status === "done" && g.queue_color ? (
+                          <QueuePill color={g.queue_color} />
+                        ) : (
+                          <span className="text-xs text-slate-400">waiting</span>
+                        )}
                       </td>
                     </tr>
                     {expanded === r.id && (
                       <tr>
-                        <td colSpan={6} className="border-t border-slate-100 p-0">
+                        <td colSpan={5} className="border-t border-slate-100 p-0">
                           <StudentDetail
                             ref={scoreRef}
                             row={r}

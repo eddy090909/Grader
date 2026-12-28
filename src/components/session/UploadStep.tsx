@@ -1,12 +1,14 @@
 "use client";
 import JSZip from "jszip";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { getPool } from "@/lib/sandbox/pool";
 import { groupSubmissions, type StudentGroup } from "@/lib/canvas/filenames";
 import { detectEntryFile } from "@/lib/grading/entry";
 import { createClient } from "@/lib/supabase/client";
 import type { Assignment } from "@/lib/types";
 import { Badge, Banner, Button, Card, Spinner, inputClass } from "../ui";
 import CanvasSource, { type CanvasPick } from "./CanvasSource";
+import { SAMPLE_ASSIGNMENT_ID, SAMPLE_ZIP_URL } from "@/lib/sample";
 
 export const PRIVACY_NOTE =
   "Student names are never sent to the AI — it only sees “Student 1”, “Student 2”, and names written in code comments are removed first. Student code, run results and names are deleted when you export, or automatically after 30 days, whichever comes first. We keep assignments, rubrics, tests, rules and anonymous class-level stats.";
@@ -31,6 +33,12 @@ export default function UploadStep({
   const [calibrate, setCalibrate] = useState(false);
   const [source, setSource] = useState<"zip" | "canvas">("zip");
   const [canvasPick, setCanvasPick] = useState<CanvasPick | null>(null);
+
+  async function trySample() {
+    const res = await fetch(SAMPLE_ZIP_URL);
+    if (!res.ok) return setError("Couldn't load the sample class.");
+    await handleFile(new File([await res.blob()], "canvas-submissions.zip", { type: "application/zip" }));
+  }
 
   async function handleFile(file: File) {
     setError(null);
@@ -66,6 +74,11 @@ export default function UploadStep({
       setBusy(false);
     }
   }
+
+  // Start Python in the background while the TA checks the grouping, so "Run" starts right away.
+  useEffect(() => {
+    if (students?.length) getPool();
+  }, [students]);
 
   const ambiguous = useMemo(() => {
     if (!students) return { count: 0, candidates: [] as string[] };
@@ -178,6 +191,15 @@ export default function UploadStep({
           <span className="mt-3 font-medium">Drop the Canvas submissions zip here</span>
           <span className="mt-1 text-sm text-slate-500">In Canvas: Assignment → “Download Submissions”. Or click to choose the file.</span>
         </label>
+      )}
+
+      {!students && source === "zip" && assignment.id === SAMPLE_ASSIGNMENT_ID && (
+        <p className="text-center text-sm text-slate-500">
+          No zip handy?{" "}
+          <button className="font-medium text-indigo-600 hover:underline" onClick={trySample} data-testid="try-sample">
+            Try the sample class (8 students)
+          </button>
+        </p>
       )}
 
       {error && <Banner tone="error">{error}</Banner>}

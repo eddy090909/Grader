@@ -88,8 +88,8 @@ function GroupCard({
       onApplied(updates);
       setDone(label);
       if (onSaveRule && (change.removed || (change.points !== undefined && change.points !== view.points))) onSaveRule(view, change);
-    } catch (e) {
-      alert((e as Error).message);
+    } catch {
+      setDone(null); // the save indicator shows the failure, with Retry
     } finally {
       setBusy(false);
     }

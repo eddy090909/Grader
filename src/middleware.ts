@@ -6,5 +6,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|pyodide/|sandbox/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|wasm|zip|js)$).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|pyodide/|sandbox/|sb/|samples/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|wasm|zip|js)$).*)"],
 };

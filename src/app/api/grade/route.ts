@@ -12,7 +12,8 @@ export async function POST(req: Request) {
   if (!body.submissionId) return NextResponse.json({ error: "submissionId is required" }, { status: 400 });
   try {
     const result = await gradeStep(user, body.submissionId, { forceEscalate: body.forceEscalate, reset: body.reset });
-    return NextResponse.json(result, { status: result.status === "error" && !result.retryable ? 200 : 200 });
+    // Grading outcomes (including "error") are normal results for the client's retry logic.
+    return NextResponse.json(result);
   } catch (e) {
     return NextResponse.json({ status: "error", message: (e as Error).message, retryable: true }, { status: 500 });
   }

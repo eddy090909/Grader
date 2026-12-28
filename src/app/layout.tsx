@@ -14,13 +14,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang="en">
       <body className="min-h-screen antialiased">
         <header className="border-b border-slate-200 bg-white">
-          <div className="mx-auto flex max-w-6xl items-center gap-6 px-4 py-3">
-            <Link href="/" className="font-semibold tracking-tight text-slate-900">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
+            <Link href="/" className="whitespace-nowrap font-semibold tracking-tight text-slate-900">
               <span className="mr-1.5 inline-block rounded bg-indigo-600 px-1.5 py-0.5 text-xs font-bold text-white">TA</span>
               Grading Assistant
             </Link>
             {session && (
-              <nav className="flex items-center gap-4 text-sm text-slate-600">
+              <nav className="order-last flex w-full items-center gap-4 overflow-x-auto whitespace-nowrap text-sm text-slate-600 sm:order-none sm:w-auto">
                 <Link href="/" className="hover:text-slate-900">Library</Link>
                 <Link href="/sessions" className="hover:text-slate-900">My grading</Link>
                 <Link href="/settings" className="hover:text-slate-900">Settings</Link>

@@ -25,6 +25,6 @@ describe("class insights", () => {
     ]);
   });
   it("writes a short summary", () => {
-    expect(insightSentence(classInsights(groups, students))).toBe("60% missed the zero case; 1 student: confused = and ==");
+    expect(insightSentence(classInsights(groups, students))).toBe("60% missed the zero case; confused = and == (1 student)");
   });
 });

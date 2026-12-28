@@ -2,6 +2,7 @@
 import { forwardRef, useMemo, useState } from "react";
 import { effectivePoints } from "@/lib/grading/scoring";
 import type { Tone } from "@/lib/grading/comments";
+import { describeFailure } from "@/lib/grading/testReasons";
 import type { Assignment, Deduction } from "@/lib/types";
 import { Badge, Button, Spinner, inputClass } from "../ui";
 import { finalScore, setDeduction, studentComment, suggestion, updateGrade } from "./gradeOps";
@@ -19,11 +20,14 @@ function citedLines(d: Deduction, files: string[]): { file: string | null; lines
   return { file: m[1] && files.includes(m[1]) ? m[1] : null, lines };
 }
 
-export function CodeView({ files, entry, highlights }: { files: Record<string, string>; entry: string | null; highlights: Record<string, Set<number>> }) {
+/** file -> line -> why it's highlighted (deduction reasons, crash messages) */
+export type Highlights = Record<string, Map<number, string[]>>;
+
+export function CodeView({ files, entry, highlights }: { files: Record<string, string>; entry: string | null; highlights: Highlights }) {
   const names = Object.keys(files).sort((a, b) => (a === entry ? -1 : b === entry ? 1 : a.localeCompare(b)));
   const [active, setActive] = useState(names[0]);
   const src = files[active] ?? "";
-  const hl = highlights[active] ?? new Set<number>();
+  const hl = highlights[active] ?? new Map<number, string[]>();
   return (
     <div className="overflow-hidden rounded-md border border-slate-200 bg-slate-950 text-slate-100">
       <div className="flex gap-1 border-b border-slate-800 bg-slate-900 px-2 pt-2">
@@ -41,9 +45,20 @@ export function CodeView({ files, entry, highlights }: { files: Record<string, s
       </div>
       <pre className="max-h-[480px] overflow-auto py-2 font-mono text-[12.5px] leading-5">
         {src.split("\n").map((line, i) => (
-          <div key={i} className={`flex ${hl.has(i + 1) ? "bg-amber-400/20" : ""}`} data-highlighted={hl.has(i + 1) || undefined}>
+          <div
+            key={i}
+            className={`flex ${hl.has(i + 1) ? "bg-amber-400/20" : ""}`}
+            data-highlighted={hl.has(i + 1) || undefined}
+            title={hl.get(i + 1)?.join("\n")}
+          >
             <span className={`w-10 shrink-0 select-none pr-3 text-right ${hl.has(i + 1) ? "text-amber-300" : "text-slate-600"}`}>{i + 1}</span>
             <span className="whitespace-pre pr-4">{line || " "}</span>
+            {/* Show why the line is highlighted once, on the first line of each cited range. */}
+            {hl.has(i + 1) && !hl.has(i) && (
+              <span className="ml-auto max-w-[45%] shrink-0 truncate pr-3 font-sans text-[11px] italic text-amber-300/90">
+                ← {hl.get(i + 1)![0]}
+              </span>
+            )}
           </div>
         ))}
         {!src.trim() && <div className="px-4 text-slate-500">(empty file)</div>}
@@ -74,18 +89,24 @@ const StudentDetail = forwardRef<
   const files = Object.keys(row.files);
 
   const highlights = useMemo(() => {
-    const h: Record<string, Set<number>> = {};
-    const add = (file: string | null, lines: number[]) => {
+    const h: Highlights = {};
+    const add = (file: string | null, lines: number[], why: string) => {
       const f = file ?? row.entry_file ?? files[0];
-      h[f] ??= new Set();
-      lines.forEach((l) => h[f].add(l));
+      h[f] ??= new Map();
+      for (const l of lines) {
+        const list = h[f].get(l) ?? [];
+        if (!list.includes(why)) list.push(why);
+        h[f].set(l, list);
+      }
     };
     for (const d of g?.deductions ?? []) {
       if (d.removed) continue;
       const c = citedLines(d, files);
-      if (c) add(c.file, c.lines);
+      if (c) add(c.file, c.lines, d.override_reason ?? d.reason_ta);
     }
-    for (const r of row.results) if (r.exception?.line) add(r.exception.file ?? null, [r.exception.line]);
+    for (const r of row.results) {
+      if (r.exception?.line) add(r.exception.file ?? null, [r.exception.line], `${r.exception.type}: ${r.exception.message}`);
+    }
     return h;
   }, [g?.deductions, row.results, row.entry_file, files]);
 
@@ -93,7 +114,7 @@ const StudentDetail = forwardRef<
   const fin = finalScore(rubric, g);
   const max = g?.max_score ?? rubric.reduce((s, r) => s + r.points, 0);
 
-  const upd = (patch: Parameters<typeof updateGrade>[1]) => updateGrade(row, patch, patchRow).catch((e) => alert(e.message));
+  const upd = (patch: Parameters<typeof updateGrade>[1]) => updateGrade(row, patch, patchRow);
   const changeDeduction = (d: Deduction, patch: Partial<Deduction>) => {
     upd({ deductions: setDeduction(g!.deductions, d.id, patch) });
   };
@@ -117,6 +138,11 @@ const StudentDetail = forwardRef<
                     {r.exception && !r.timed_out && <Badge color="red">{r.exception.type}{r.exception.line ? ` · line ${r.exception.line}` : ""}</Badge>}
                     <span className="ml-auto text-xs text-slate-400">{r.duration_ms} ms</span>
                   </summary>
+                  {!r.passed && (
+                    <p className="border-t border-slate-100 bg-red-50/50 px-3 py-1.5 text-xs text-red-800" data-testid="failure-summary">
+                      {describeFailure(t, r).replace(/^Test '.*?' failed: /, "")}
+                    </p>
+                  )}
                   <div className="grid gap-2 border-t border-slate-100 px-3 py-2 text-xs md:grid-cols-2">
                     <div>
                       <div className="font-medium text-slate-500">Input</div>
@@ -232,13 +258,18 @@ const StudentDetail = forwardRef<
                 step={0.5}
                 min={0}
                 max={max ?? undefined}
-                className={`${inputClass} w-24`}
+                className={`${inputClass.replace("w-full", "")} w-24`}
                 value={fin ?? ""}
                 onChange={(e) => upd({ final_score: e.target.value === "" ? null : Number(e.target.value) })}
                 data-testid="final-score"
               />
-              <span className="text-slate-500">/ {max}</span>
+              <span className="shrink-0 text-slate-500">/ {max}</span>
             </div>
+            {fin !== null && max !== null && (fin > max || fin < 0) && (
+              <span className="mt-1 block text-xs font-medium text-red-700">
+                {fin > max ? `Above the maximum (${max}).` : "Can't be negative."}
+              </span>
+            )}
             <span className="mt-1 block text-xs text-slate-500">
               Suggested {sugg ?? "—"}
               {g?.final_score != null && g.final_score !== sugg && (
@@ -288,7 +319,12 @@ const StudentDetail = forwardRef<
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" onClick={onApprove} disabled={!g || g.status !== "done"} data-testid="approve">
+          <Button
+            variant="primary"
+            onClick={onApprove}
+            disabled={!g || g.status !== "done" || fin === null || fin < 0 || (max !== null && fin > max)}
+            data-testid="approve"
+          >
             {g?.approved ? "Approved ✓ — next" : "Approve"} <kbd className="ml-1">a</kbd>
           </Button>
           {g?.approved && <Button onClick={() => upd({ approved: false, approved_at: null })}>Unapprove</Button>}

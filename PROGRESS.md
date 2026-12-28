@@ -123,3 +123,23 @@ passes in mock-AI mode; typecheck and lint clean.
 ### Not verified
 - Tested against a fake Canvas API (`tests/e2e/fake-canvas.ts`) that mirrors the real endpoints; not yet run
   against a real Canvas instance.
+
+## Review round 1 — improvements to the existing app
+
+Architecture and core logic unchanged. 76 unit tests and all 4 Playwright tests pass on a production build.
+
+- **Saving is safe and visible**: per-grade save queue (one write in flight, later edits merged, last value wins)
+  replaces keystroke-level overlapping writes that could leave a stale value. A save indicator shows
+  Saving… / saved / Not saved — Retry; review-screen `alert()` popups removed. Approve is optimistic.
+- **Triage**: labeled queue pills with icons (not color-only), a one-line reason per student
+  (`src/lib/grading/triage.ts`), needs-you-first ordering (switchable), all-approved banner linking to export.
+- **Student detail**: plain-language summary on each failed test, highlighted code lines show their reason,
+  score field layout fixed (conflicting widths), out-of-range scores flagged and can't be approved.
+- **Phone layout**: header nav and queue counts wrap properly; narrow screens hide secondary table columns.
+- **Onboarding/speed**: "Try the sample class" on the sample assignment; the Pyodide sandbox warms up during
+  the grouping preview.
+- **Dev preview mode** (`npm run dev:preview`, `NEXT_PUBLIC_DEV_PREVIEW=1`): proxies the browser's Supabase calls
+  through the app at `/sb`, fixed auth cookie name, password sign-in for a local test account. Off by default.
+
+Suggested, not applied: exact monthly cap under parallel grading (atomic reservation), a warning when an
+approved grade's deductions change, a `?` shortcut overlay.
